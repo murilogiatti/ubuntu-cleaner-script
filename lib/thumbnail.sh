@@ -13,6 +13,6 @@ clean_thumbnail() {
     local thumb_dir="$user_home/.cache/thumbnails"
     if [[ -d "$thumb_dir" ]]; then
         echo "$thumb_msg"
-        run_cmd find "$thumb_dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        batch_empty_dirs "$thumb_dir" || true
     fi
 }

@@ -49,13 +49,28 @@ trap 'rm -rf "$TMP_USER_HOME"' EXIT
 mkdir -p "$TMP_USER_HOME/.cache/google-chrome/Default/Cache"
 mkdir -p "$TMP_USER_HOME/.cache/google-chrome/Default/Code Cache"
 mkdir -p "$TMP_USER_HOME/.cache/google-chrome/Profile 1/GPUCache"
+mkdir -p "$TMP_USER_HOME/.config/google-chrome/ShaderCache"
+mkdir -p "$TMP_USER_HOME/.config/google-chrome/Default/Service Worker/CacheStorage"
 mkdir -p "$TMP_USER_HOME/.cache/mozilla/firefox/test.default/cache2"
 mkdir -p "$TMP_USER_HOME/.cache/uv"
 mkdir -p "$TMP_USER_HOME/.cache/pip"
+mkdir -p "$TMP_USER_HOME/.cache/ruff"
 mkdir -p "$TMP_USER_HOME/.npm/_cacache"
+mkdir -p "$TMP_USER_HOME/.npm/_npx"
+mkdir -p "$TMP_USER_HOME/.gradle/caches"
 mkdir -p "$TMP_USER_HOME/.cargo/registry/cache"
+mkdir -p "$TMP_USER_HOME/.cargo/registry/src"
 mkdir -p "$TMP_USER_HOME/.cache/go-build"
 mkdir -p "$TMP_USER_HOME/.config/Code/Cache"
+mkdir -p "$TMP_USER_HOME/.config/Codex/Code Cache"
+mkdir -p "$TMP_USER_HOME/.cache/codex-runtimes/codex-primary-runtime"
+mkdir -p "$TMP_USER_HOME/.cache/codex-runtimes/codex-runtime-install-temp123"
+mkdir -p "$TMP_USER_HOME/.codex/packages/standalone/releases/0.160.0"
+mkdir -p "$TMP_USER_HOME/.codex/packages/standalone/releases/0.162.1"
+ln -s "$TMP_USER_HOME/.codex/packages/standalone/releases/0.162.1" "$TMP_USER_HOME/.codex/packages/standalone/current"
+mkdir -p "$TMP_USER_HOME/.local/bin"
+ln -s "/non_existent_target_ucm_test_12345" "$TMP_USER_HOME/.local/bin/broken_link"
+ln -s "$TMP_USER_HOME/.codex/packages/standalone/current" "$TMP_USER_HOME/.local/bin/valid_link"
 mkdir -p "$TMP_USER_HOME/.cache/mesa_shader_cache"
 mkdir -p "$TMP_USER_HOME/.cache/radv_builtin_shaders"
 mkdir -p "$TMP_USER_HOME/.nv/GLCache"
@@ -67,13 +82,24 @@ mkdir -p "$TMP_USER_HOME/.local/share/Trash/files"
 touch "$TMP_USER_HOME/.cache/google-chrome/Default/Cache/data_0"
 touch "$TMP_USER_HOME/.cache/google-chrome/Default/Code Cache/wasm_0"
 touch "$TMP_USER_HOME/.cache/google-chrome/Profile 1/GPUCache/data_1"
+touch "$TMP_USER_HOME/.config/google-chrome/ShaderCache/shader_bin"
+touch "$TMP_USER_HOME/.config/google-chrome/Default/Service Worker/CacheStorage/sw_cache"
 touch "$TMP_USER_HOME/.cache/mozilla/firefox/test.default/cache2/ff_entry"
 touch "$TMP_USER_HOME/.cache/uv/wheel_test"
 touch "$TMP_USER_HOME/.cache/pip/pip_test"
+touch "$TMP_USER_HOME/.cache/ruff/ruff_test"
 touch "$TMP_USER_HOME/.npm/_cacache/npm_entry"
+touch "$TMP_USER_HOME/.npm/_npx/npx_entry"
+touch "$TMP_USER_HOME/.gradle/caches/gradle_entry"
 touch "$TMP_USER_HOME/.cargo/registry/cache/crate_0"
+touch "$TMP_USER_HOME/.cargo/registry/src/crate_src_0"
 touch "$TMP_USER_HOME/.cache/go-build/go_0"
 touch "$TMP_USER_HOME/.config/Code/Cache/vscode_entry"
+touch "$TMP_USER_HOME/.config/Codex/Code Cache/codex_wasm"
+touch "$TMP_USER_HOME/.cache/codex-runtimes/codex-primary-runtime/keep_me"
+touch "$TMP_USER_HOME/.cache/codex-runtimes/codex-runtime-install-temp123/del_me"
+touch "$TMP_USER_HOME/.codex/packages/standalone/releases/0.160.0/old_bin"
+touch "$TMP_USER_HOME/.codex/packages/standalone/releases/0.162.1/active_bin"
 touch "$TMP_USER_HOME/.cache/mesa_shader_cache/shader_0"
 touch "$TMP_USER_HOME/.cache/radv_builtin_shaders/radv_0"
 touch "$TMP_USER_HOME/.nv/GLCache/nv_0"
@@ -109,8 +135,18 @@ for target in \
     "$TMP_USER_HOME/.cache/google-chrome/Default/Cache/data_0" \
     "$TMP_USER_HOME/.cache/google-chrome/Default/Code Cache/wasm_0" \
     "$TMP_USER_HOME/.cache/google-chrome/Profile 1/GPUCache/data_1" \
+    "$TMP_USER_HOME/.config/google-chrome/ShaderCache/shader_bin" \
+    "$TMP_USER_HOME/.config/google-chrome/Default/Service Worker/CacheStorage/sw_cache" \
     "$TMP_USER_HOME/.cache/mozilla/firefox/test.default/cache2/ff_entry" \
     "$TMP_USER_HOME/.cargo/registry/cache/crate_0" \
+    "$TMP_USER_HOME/.cargo/registry/src/crate_src_0" \
+    "$TMP_USER_HOME/.cache/ruff/ruff_test" \
+    "$TMP_USER_HOME/.npm/_npx/npx_entry" \
+    "$TMP_USER_HOME/.gradle/caches/gradle_entry" \
+    "$TMP_USER_HOME/.config/Codex/Code Cache/codex_wasm" \
+    "$TMP_USER_HOME/.cache/codex-runtimes/codex-runtime-install-temp123" \
+    "$TMP_USER_HOME/.codex/packages/standalone/releases/0.160.0" \
+    "$TMP_USER_HOME/.local/bin/broken_link" \
     "$TMP_USER_HOME/.cache/go-build/go_0" \
     "$TMP_USER_HOME/.cache/mesa_shader_cache/shader_0" \
     "$TMP_USER_HOME/.cache/radv_builtin_shaders/radv_0" \
@@ -133,12 +169,18 @@ for protected in \
     "$TMP_USER_HOME/.config/BraveSoftware/Brave-Browser/Default/History" \
     "$TMP_USER_HOME/.config/BraveSoftware/Brave-Browser/Default/Network/Cookies" \
     "$TMP_USER_HOME/.mozilla/firefox/test.default/places.sqlite" \
-    "$TMP_USER_HOME/.mozilla/firefox/test.default/cookies.sqlite"; do
+    "$TMP_USER_HOME/.mozilla/firefox/test.default/cookies.sqlite" \
+    "$TMP_USER_HOME/.cache/codex-runtimes/codex-primary-runtime/keep_me" \
+    "$TMP_USER_HOME/.codex/packages/standalone/releases/0.162.1/active_bin"; do
     if [[ ! -f "$protected" ]]; then
         echo "SECURITY FAIL: Protected user data $protected was deleted!"
         exit 1
     fi
 done
+if [[ ! -L "$TMP_USER_HOME/.local/bin/valid_link" ]]; then
+    echo "SECURITY FAIL: Valid symlink in ~/.local/bin was deleted!"
+    exit 1
+fi
 
 echo "PASS: All mock cleanup functions cleanly emptied target directories"
 echo "PASS: All user profile data (History, Cookies, Bookmarks, Sessions) 100% PRESERVED"

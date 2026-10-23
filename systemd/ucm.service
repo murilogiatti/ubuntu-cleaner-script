@@ -5,5 +5,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
 ExecStart=/usr/local/sbin/ucm.sh --yes --log /var/log/ucm_maintenance.log
-

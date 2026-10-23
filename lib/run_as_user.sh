@@ -6,9 +6,13 @@ run_as_user() {
     local username="$1"
     shift
     local commands="$*"
-    if [[ "$EUID" -ne 0 ]]; then
+    if [[ "${UCM_TEST_EUID:-$EUID}" -ne 0 || "$EUID" -ne 0 ]]; then
         bash -c "$commands"
         return $?
     fi
-    su - "$username" -s /bin/bash -c "$commands"
+    if command -v runuser &>/dev/null; then
+        runuser -u "$username" -- /bin/bash -c "$commands"
+    else
+        su - "$username" -s /bin/bash -c "$commands"
+    fi
 }

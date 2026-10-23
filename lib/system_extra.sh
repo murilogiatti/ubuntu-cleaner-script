@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# system_extra.sh – Clean user trash and manage Flatpak packages
+# system_extra.sh – Clean user trash, manage Flatpak packages, and clean system orphans
 
 clean_user_trash() {
     local user_home="$1"
@@ -13,17 +13,9 @@ clean_user_trash() {
     if [[ -d "$trash_dir" ]]; then
         echo "$trash_msg"
         if [[ -d "$trash_dir/files" || -d "$trash_dir/info" || -d "$trash_dir/expunged" ]]; then
-            if [[ -d "$trash_dir/files" ]]; then
-                run_cmd find "$trash_dir/files" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-            fi
-            if [[ -d "$trash_dir/info" ]]; then
-                run_cmd find "$trash_dir/info" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-            fi
-            if [[ -d "$trash_dir/expunged" ]]; then
-                run_cmd find "$trash_dir/expunged" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-            fi
+            batch_empty_dirs "$trash_dir/files" "$trash_dir/info" "$trash_dir/expunged" || true
         else
-            run_cmd find "$trash_dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            batch_empty_dirs "$trash_dir" || true
         fi
     fi
 }
@@ -50,11 +42,27 @@ clean_flatpak_user_cache() {
     local user_home="$1"
     local var_app="$user_home/.var/app"
     if [[ -d "$var_app" ]]; then
+        local cache_dirs=()
+        local app_dir
         for app_dir in "$var_app"/*; do
             if [[ -d "$app_dir/cache" ]]; then
-                run_cmd find "$app_dir/cache" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+                cache_dirs+=("$app_dir/cache")
             fi
         done
+        if [[ ${#cache_dirs[@]} -gt 0 ]]; then
+            batch_empty_dirs "${cache_dirs[@]}" || true
+        fi
     fi
 }
 
+system_orphan_cleanup() {
+    # Remove orphaned /usr/local/lib/ollama if ollama binary is not installed
+    if ! command -v ollama &>/dev/null && [[ ! -x /usr/local/bin/ollama ]]; then
+        if [[ -d /usr/local/lib/ollama ]]; then
+            run_cmd rm -rf -- /usr/local/lib/ollama
+        fi
+        if getent group ollama &>/dev/null && ! getent passwd ollama &>/dev/null; then
+            run_cmd groupdel ollama 2>/dev/null || true
+        fi
+    fi
+}

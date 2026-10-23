@@ -4,7 +4,7 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="1.5.0"
+UCM_VERSION="1.7.0"
 export UCM_VERSION
 
 # Default installation paths. Keep the full project together so ucm.sh can
@@ -28,6 +28,24 @@ require_root() {
 }
 
 # ---------------------------------------------------------------------------
+# acquire_ucm_lock: prevent concurrent UCM executions via flock.
+# ---------------------------------------------------------------------------
+acquire_ucm_lock() {
+    if ! command -v flock &>/dev/null; then
+        return 0
+    fi
+    local lock_file="/run/ucm.lock"
+    if [[ -n "${UCM_TEST_EUID:-}" || ! -w /run ]]; then
+        lock_file="/tmp/ucm_${UID:-0}.lock"
+    fi
+    exec 9>"$lock_file" 2>/dev/null || return 0
+    if ! flock -n 9; then
+        echo "${MSG[lock_busy]:-Another UCM instance is already running.}"
+        exit 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # set_locale_messages: populate associative array MSG[] with bilingual strings.
 # Simple implementation – only en and pt for the messages used in the main script.
 # ---------------------------------------------------------------------------
@@ -35,7 +53,7 @@ set_locale_messages() {
     # shellcheck disable=SC2034
     declare -gA MSG
     local lang_code
-    lang_code=$(echo "$LANG" | cut -d'_' -f1)
+    lang_code=$(echo "${LANG:-en}" | cut -d'_' -f1)
     if [[ "$lang_code" == "pt" ]]; then
         MSG[start]="Iniciando manutenção do sistema"
         MSG[user]="Usuário alvo"
@@ -46,8 +64,8 @@ set_locale_messages() {
         MSG[snap_cln]="--- Removendo revisões antigas do Snap ---"
         MSG[flatpak_up]="--- Atualizando pacotes Flatpak ---"
         MSG[flatpak_cln]="--- Removendo runtimes Flatpak órfãos ---"
-        MSG[logs]="--- Limpando logs do Journalctl (mantendo 3 dias) ---"
-        MSG[crash]="--- Limpando relatórios de erro (crash) ---"
+        MSG[logs]="--- Limpando logs do Journalctl (mantendo 3 dias / 200M) ---"
+        MSG[crash]="--- Limpando relatórios de erro (crash) e temporários antigos ---"
         MSG[user_lvl]="--- Executando manutenção de nível de usuário para"
         MSG[npm]="--- Atualizando pacotes NPM globais ---"
         MSG[uv]="--- Atualizando UV e ferramentas ---"
@@ -55,12 +73,16 @@ set_locale_messages() {
         MSG[chrome]="Cache do Chrome limpo."
         MSG[brave]="Cache do Brave limpo."
         MSG[edge]="Cache do Edge limpo."
+        MSG[vivaldi]="Cache do Vivaldi limpo."
+        MSG[opera]="Cache do Opera limpo."
         MSG[firefox]="Cache do Firefox limpo."
-        MSG[dev_clean]="--- Limpando caches de desenvolvimento (UV, Pip, Node, VS Code) ---"
+        MSG[dev_clean]="--- Limpando caches de desenvolvimento (UV, Pip, Node, Rust, Go, Gradle, IDEs, Codex) ---"
         MSG[docker_clean]="--- Limpando objetos não utilizados do Docker ---"
         MSG[gpu_clean]="--- Limpando caches de Shaders de GPU (Mesa, RADV, NVIDIA) ---"
         MSG[thumb]="--- Limpando cache de miniaturas ---"
         MSG[trash]="--- Esvaziando lixeira do usuário ---"
+        MSG[freed]="Espaço recuperado nesta execução"
+        MSG[lock_busy]="Outra instância do UCM já está em execução. Abortando."
         MSG[end]="Manutenção concluída"
         MSG[log_save]="Log salvo em"
     else
@@ -73,8 +95,8 @@ set_locale_messages() {
         MSG[snap_cln]="--- Removing Old Snap Revisions ---"
         MSG[flatpak_up]="--- Updating Flatpak Packages ---"
         MSG[flatpak_cln]="--- Removing Unused Flatpak Runtimes ---"
-        MSG[logs]="--- Cleaning Journalctl Logs (keeping 3 days) ---"
-        MSG[crash]="--- Cleaning Crash Reports ---"
+        MSG[logs]="--- Cleaning Journalctl Logs (keeping 3 days / 200M) ---"
+        MSG[crash]="--- Cleaning Crash Reports & Stale Temporary Files ---"
         MSG[user_lvl]="--- Executing User-Level Maintenance for"
         MSG[npm]="--- Updating Global NPM Packages ---"
         MSG[uv]="--- Updating UV & Tools ---"
@@ -82,12 +104,16 @@ set_locale_messages() {
         MSG[chrome]="Chrome cache cleaned."
         MSG[brave]="Brave cache cleaned."
         MSG[edge]="Edge cache cleaned."
+        MSG[vivaldi]="Vivaldi cache cleaned."
+        MSG[opera]="Opera cache cleaned."
         MSG[firefox]="Firefox cache cleaned."
-        MSG[dev_clean]="--- Cleaning Developer Caches (UV, Pip, Node, VS Code) ---"
+        MSG[dev_clean]="--- Cleaning Developer Caches (UV, Pip, Node, Rust, Go, Gradle, IDEs, Codex) ---"
         MSG[docker_clean]="--- Cleaning Docker unused objects ---"
         MSG[gpu_clean]="--- Cleaning GPU Shader Caches (Mesa, RADV, NVIDIA) ---"
         MSG[thumb]="--- Cleaning Thumbnail Cache ---"
         MSG[trash]="--- Emptying User Trash ---"
+        MSG[freed]="Disk space reclaimed in this run"
+        MSG[lock_busy]="Another UCM instance is already running. Exiting."
         MSG[end]="Maintenance completed"
         MSG[log_save]="Log saved at"
     fi
@@ -131,6 +157,51 @@ run_shell() {
     bash -c "$command"
 }
 
+# ---------------------------------------------------------------------------
+# batch_empty_dirs: Data-Oriented vectorized directory contents cleanup.
+# Filters existing directories in memory and executes a single batched find+rm.
+# Returns 0 if at least one directory existed, 1 otherwise.
+# ---------------------------------------------------------------------------
+batch_empty_dirs() {
+    local existing=()
+    local d
+    for d in "$@"; do
+        if [[ -d "$d" ]]; then
+            existing+=("$d")
+        fi
+    done
+    if [[ ${#existing[@]} -eq 0 ]]; then
+        return 1
+    fi
+    run_cmd find "${existing[@]}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# get_avail_kb: return available space in KiB on the root filesystem.
+# ---------------------------------------------------------------------------
+get_avail_kb() {
+    df -Pk / 2>/dev/null | awk 'NR==2 {print $4}'
+}
+
+# ---------------------------------------------------------------------------
+# format_reclaimed_space: format KiB delta into human-readable MB/GB.
+# ---------------------------------------------------------------------------
+format_reclaimed_space() {
+    local before_kb="${1:-0}"
+    local after_kb="${2:-0}"
+    local diff_kb=$(( after_kb - before_kb ))
+    if (( diff_kb <= 0 )); then
+        echo "0 MB"
+        return 0
+    fi
+    if (( diff_kb >= 1048576 )); then
+        awk -v kb="$diff_kb" 'BEGIN { printf "%.2f GB (%d MB)\n", kb/1048576, kb/1024 }'
+    else
+        awk -v kb="$diff_kb" 'BEGIN { printf "%.1f MB\n", kb/1024 }'
+    fi
+}
+
 ucm_chown_root() {
     if [[ -n "${UCM_TEST_EUID:-}" ]]; then
         return 0
@@ -139,7 +210,7 @@ ucm_chown_root() {
 }
 
 # ---------------------------------------------------------------------------
-# install_ucm: copy the main script to the weekly cron directory.
+# install_ucm: copy the main script to the weekly cron directory and systemd.
 # Parameters: $1 = source script path, $2 = destination (default /etc/cron.weekly/ucm).
 # ---------------------------------------------------------------------------
 install_ucm() {
@@ -178,9 +249,13 @@ EOF
         fi
     fi
 
-    # Install cron script as fallback / standard weekly job
+    # Install cron script as fallback (skips if systemd ucm.timer is active)
+    rm -f "/etc/cron.weekly/manutencao-semanal" 2>/dev/null || true
     cat > "$cron_dest" <<EOF
 #!/usr/bin/env bash
+if command -v systemctl &>/dev/null && systemctl is-active --quiet ucm.timer; then
+    exit 0
+fi
 exec "$UCM_BIN" --yes --log /var/log/ucm_maintenance.log
 EOF
     ucm_chown_root root:root "$cron_dest"
@@ -235,4 +310,4 @@ confirm_action() {
 }
 
 # Export functions for subscripts that source this file
-export -f require_root set_locale_messages tee_to_log run_cmd run_shell ucm_chown_root install_ucm uninstall_ucm confirm_action
+export -f require_root acquire_ucm_lock set_locale_messages tee_to_log run_cmd run_shell batch_empty_dirs get_avail_kb format_reclaimed_space ucm_chown_root install_ucm uninstall_ucm confirm_action
