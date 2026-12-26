@@ -4,7 +4,7 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="1.7.0"
+UCM_VERSION="1.7.1"
 export UCM_VERSION
 
 # Default installation paths. Keep the full project together so ucm.sh can

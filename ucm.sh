@@ -342,7 +342,7 @@ if [[ -n "$REPORT_PATH" ]]; then
         echo "# UCM Maintenance Report"
         echo ""
         echo "- **Date:** $(date)"
-        echo "- **Version:** ${UCM_VERSION:-1.7.0}"
+        echo "- **Version:** ${UCM_VERSION:-1.7.1}"
         echo "- **User:** ${TARGET_USERS[*]:-<none>}"
         echo "- **Reclaimed Space:** $RECLAIMED_SPACE"
         echo "- **Log Path:** $LOG_FILE"
