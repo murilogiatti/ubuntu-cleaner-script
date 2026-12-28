@@ -118,9 +118,15 @@ while [[ $# -gt 0 ]]; do
         --clean-broken-links) CLEAN_BROKEN_LINKS=true; shift;;
         --estimate-skipped) ESTIMATE_SKIPPED=true; shift;;
         --trash-max-age)
-            [[ $# -ge 2 ]] && validate_nonneg_int "$2" 36500 || { echo "Invalid value for $1 (expected base-10 integer 0..36500)" >&2; usage; exit 1; }
+            if [[ $# -lt 2 ]] || ! validate_nonneg_int "$2" 36500; then
+                echo "Invalid value for $1 (expected base-10 integer 0..36500)" >&2
+                usage
+                exit 1
+            fi
             TRASH_MAX_AGE="$2"; shift 2;;
-        -y|--yes|--non-interactive) ASSUME_YES=true; shift;;
+        -y|--yes|--non-interactive)
+            # shellcheck disable=SC2034
+            ASSUME_YES=true; shift;;
         --report)
             [[ $# -ge 2 && "$2" != -* ]] || { echo "Missing value for $1" >&2; usage; exit 1; }
             REPORT_PATH="$2"; ESTIMATE_SKIPPED=true; shift 2;;
@@ -184,6 +190,7 @@ if [[ "$DRY_RUN" != true || "$LOG_FILE_EXPLICIT" == true || -n "$REPORT_PATH" ]]
         install -m 0600 /dev/null "$CURRENT_RUN_LOG" || exit 1
         exec 3>&1 4>&2
         tee -a "$CURRENT_RUN_LOG" < "$UCM_LOG_FIFO" >&3 &
+        # shellcheck disable=SC2034
         UCM_TEE_PID=$!
         exec >"$UCM_LOG_FIFO" 2>&1
         UCM_LOGGING_ACTIVE=true

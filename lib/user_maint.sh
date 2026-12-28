@@ -56,7 +56,10 @@ while [[ $# -gt 0 ]]; do
         --clean-broken-links) CLEAN_BROKEN_LINKS=true; shift;;
         --estimate-skipped) UCM_ESTIMATE_SKIPPED=true; shift;;
         --trash-max-age)
-            [[ $# -ge 2 ]] && validate_nonneg_int "$2" 36500 || { echo "Invalid --trash-max-age value" >&2; exit 1; }
+            if [[ $# -lt 2 ]] || ! validate_nonneg_int "$2" 36500; then
+                echo "Invalid --trash-max-age value" >&2
+                exit 1
+            fi
             TRASH_MAX_AGE="$2"; shift 2;;
         *) echo "Unknown user_maint option: $1" >&2; exit 1;;
     esac
