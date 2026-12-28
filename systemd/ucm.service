@@ -8,4 +8,5 @@ Type=oneshot
 Nice=19
 IOSchedulingClass=idle
 CPUSchedulingPolicy=idle
+# System-level maintenance by default; add --all-users or -u <user> in a systemd drop-in if desired.
 ExecStart=/usr/local/sbin/ucm.sh --yes --log /var/log/ucm_maintenance.log

@@ -2,34 +2,35 @@
 set -euo pipefail
 
 # ==============================================================================
-# Updater for UCM – now checks version after pulling changes
+# Updater for UCM – pulls updates as non-root user; never auto-runs root install
 # ==============================================================================
 
+if [[ "$EUID" -eq 0 ]]; then
+    echo "Error: run update.sh as a normal user (not root), then review changes and run 'sudo ./install.sh'." >&2
+    exit 1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/common.sh"
 
 echo "Checking for updates..."
 echo "Verificando por atualizações..."
 
-if [[ -d "$SCRIPT_DIR/.git" ]]; then
-    # Pull latest changes
-    git -C "$SCRIPT_DIR" pull
-    # Source the new version from the updated script (if present)
-    if [[ -f "$SCRIPT_DIR/ucm.sh" ]]; then
-        # Extract version variable from the script (UCM_VERSION defined in common.sh)
-        source "$SCRIPT_DIR/lib/common.sh"
-        echo "Current UCM version after update: $UCM_VERSION"
-    fi
-    # Re‑install if we are root or sudo
-    if [[ "$EUID" -eq 0 ]] || [[ -n "$SUDO_USER" ]]; then
-        echo "Re‑installing updated script..."
-        echo "Re‑instalando script atualizado..."
-        "$SCRIPT_DIR/install.sh"
-    fi
-else
-    echo "Not a git repository. Please update manually."
-    echo "Não é um repositório git. Por favor, atualize manualmente."
+if ! command -v git &>/dev/null; then
+    echo "Error: git is required to update UCM." >&2
+    exit 1
 fi
 
-echo "Update process finished."
-echo "Processo de atualização finalizado."
+if ! git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree &>/dev/null; then
+    echo "Error: '$SCRIPT_DIR' is not a git repository. Please update manually." >&2
+    exit 1
+fi
+
+git -C "$SCRIPT_DIR" pull --ff-only
+
+if [[ -f "$SCRIPT_DIR/lib/common.sh" ]]; then
+    new_ver="$(grep -m1 '^UCM_VERSION=' "$SCRIPT_DIR/lib/common.sh" | cut -d'"' -f2 || true)"
+    echo "Current UCM version after update: ${new_ver:-unknown}"
+fi
+
+echo "Review the changes (e.g. 'git log -n 5') and run 'sudo ./install.sh' to apply."
+echo "Revise as alterações (ex.: 'git log -n 5') e execute 'sudo ./install.sh' para instalar."

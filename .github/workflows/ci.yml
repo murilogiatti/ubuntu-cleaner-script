@@ -5,16 +5,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Set up Bats
+      - name: Set up Bats and ShellCheck
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y bats
+          sudo apt-get install -y bats shellcheck
+      - name: Syntax check
+        run: |
+          while IFS= read -r -d '' script; do
+            bash -n "$script" || exit 1
+          done < <(find . -name "*.sh" -print0)
       - name: Run tests
         run: |
-          chmod +x run_tests.sh tests/*.sh
-          ./run_tests.sh
+          chmod +x run_tests.sh ucm.sh install.sh uninstall.sh update.sh lib/user_maint.sh tests/*.sh
+          REQUIRE_BATS=1 ./run_tests.sh
       - name: ShellCheck
         run: |
-          sudo apt-get install -y shellcheck
-          find . -name "*.sh" -exec shellcheck {} +
-
+          find . -name "*.sh" -exec shellcheck -x {} +

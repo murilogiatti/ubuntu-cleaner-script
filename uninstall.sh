@@ -2,15 +2,13 @@
 set -euo pipefail
 
 # ==============================================================================
-# Uninstaller for UCM (now uses shared utilities)
+# Uninstaller for UCM
 # ==============================================================================
 
-# Load shared utilities
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
 source "$SCRIPT_DIR/lib/common.sh"
 
-# Ensure we have root privileges
 require_root
 
-# Uninstall using helper from common.sh
-uninstall_ucm "$UCM_CRON"
+uninstall_ucm "/"
