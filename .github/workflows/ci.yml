@@ -34,6 +34,7 @@ jobs:
       - name: Guard hosted VM and install real UCM (disable weekly execution)
         shell: bash
         run: |
+          set -x
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$RUNNER_OS" = Linux
           test "$GITHUB_ACTIONS" = true
@@ -44,7 +45,8 @@ jobs:
           printf '[Unit]\nConditionPathExists=/run/ucm-ci-never-enable-weekly\n' |
             sudo tee /etc/systemd/system/ucm.service.d/ci-inhibit.conf >/dev/null
           test ! -e /run/ucm-ci-never-enable-weekly
-          sudo bash ./install.sh
+          sudo stat -c '%u:%g %a %n' / /usr /usr/local /usr/local/lib /usr/share /usr/share/polkit-1 /usr/share/polkit-1/actions /var /var/lib || true
+          sudo bash -x ./install.sh
           if test -d /run/systemd/system; then
             sudo systemctl disable --now ucm.timer || true
           fi
