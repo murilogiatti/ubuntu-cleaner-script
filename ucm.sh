@@ -10,8 +10,30 @@
 set -uo pipefail
 umask 027
 
-# Load common utilities and modules
+# Locate the application before loading maintenance modules.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Audit must bypass root checks, maintenance modules, locks, logs and timers.
+for _ucm_arg in "$@"; do
+    if [[ "$_ucm_arg" == --json-audit ]]; then
+        if [[ $# != 1 ]]; then
+            printf '%s\n' '{"error":"--json-audit must be used alone","execution_supported":false}'
+            exit 2
+        fi
+        if ! command -v python3 >/dev/null 2>&1; then
+            printf '%s\n' '{"error":"python3 is required for --json-audit","execution_supported":false}'
+            exit 1
+        fi
+        # The installed wrapper points to ucm.sh; also support a direct symlink.
+        if ! _ucm_real_script=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null) ||
+            [[ ! -r "${_ucm_real_script%/*}/prune/planner.py" ]]; then
+            printf '%s\n' '{"error":"cannot locate pruning planner","execution_supported":false}'
+            exit 1
+        fi
+        exec python3 -I -B "${_ucm_real_script%/*}/prune/planner.py"
+    fi
+done
+
+# Load common utilities and modules.
 for _ucm_mod in common.sh apt_maint.sh snap_clean.sh log_vacuum.sh run_as_user.sh system_extra.sh diagnostics.sh; do
     # shellcheck disable=SC1090
     source "$SCRIPT_DIR/lib/$_ucm_mod" || {
@@ -57,6 +79,7 @@ usage() {
     cat <<'EOF'
 Usage: ucm.sh [options]
 Options:
+  --json-audit                 Read-only pruning inventory (JSON; no root).
   -d, --dry-run                Show what would be done without executing actions (no root required).
   -v, --verbose                Enable bash tracing (set -x) and estimate skipped caches.
   -u, --user USER              Specify the non-root user for user-level maintenance.
@@ -538,7 +561,7 @@ if [[ -n "$REPORT_PATH" ]]; then
             echo "# UCM Maintenance Report"
             echo ""
             echo "- **Date:** $(date)"
-            echo "- **Version:** ${UCM_VERSION:-1.9.0}"
+            echo "- **Version:** ${UCM_VERSION:-1.10.0}"
             echo "- **User:** ${TARGET_USERS[*]:-<none>}"
             echo "- **Estimated Net Space Delta (/):** $RECLAIMED_SPACE"
             echo "- **Log Path:** $LOG_FILE"

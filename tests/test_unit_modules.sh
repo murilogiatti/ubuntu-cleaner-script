@@ -408,6 +408,18 @@ install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" >/dev/null
 [[ -x "$MOCK_ROOT/usr/local/sbin/ucm.sh" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/.ucm-installed" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/lib/diagnostics.sh" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/catalog.json" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/planner.py" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/lib/gpu_health.sh" ]]
+# Validate the installed artifact without accessing the system or using root.
+python3 -I -B "$MOCK_ROOT/usr/local/lib/ucm/prune/planner.py" --validate-catalog >/dev/null
+# The real wrapper uses an absolute production path. Redirect only that path
+# in a temporary copy so the isolated installed layout is actually exercised.
+grep -Fx 'exec /usr/local/lib/ucm/ucm.sh "$@"' "$MOCK_ROOT/usr/local/sbin/ucm.sh" >/dev/null
+sed "s|/usr/local/lib/ucm/ucm.sh|$MOCK_ROOT/usr/local/lib/ucm/ucm.sh|" "$MOCK_ROOT/usr/local/sbin/ucm.sh" > "$TMP_ROOT/installed-wrapper"
+bash "$TMP_ROOT/installed-wrapper" --json-audit > "$TMP_ROOT/installed-audit.json"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["mode"]=="read_only" and d["execution_supported"] is False' "$TMP_ROOT/installed-audit.json"
+echo "PASS: Installed wrapper (isolated prefix) resolves planner and emits valid read-only JSON"
 [[ -x "$MOCK_ROOT/usr/local/lib/ucm/lib/user_maint.sh" ]]
 
 uninstall_ucm "$MOCK_ROOT" >/dev/null

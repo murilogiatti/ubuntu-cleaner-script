@@ -1,0 +1,893 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "ibus-cangjie",
+      "label": "IBus cangjie",
+      "risk": "green",
+      "operation": "remove-package",
+      "condition": "Confirm input method is unused.",
+      "probes": [
+        {"kind": "package", "pattern": "ibus-cangjie"}
+      ]
+    },
+    {
+      "id": "ibus-chewing",
+      "label": "IBus chewing",
+      "risk": "green",
+      "operation": "remove-package",
+      "condition": "Confirm input method is unused.",
+      "probes": [
+        {"kind": "package", "pattern": "ibus-chewing"}
+      ]
+    },
+    {
+      "id": "ibus-pinyin",
+      "label": "IBus pinyin",
+      "risk": "green",
+      "operation": "remove-package",
+      "condition": "Confirm input method is unused.",
+      "probes": [
+        {"kind": "package", "pattern": "ibus-pinyin"}
+      ]
+    },
+    {
+      "id": "hunspell-pt-pt",
+      "label": "Hunspell Portuguese (Portugal)",
+      "risk": "green",
+      "operation": "remove-package",
+      "condition": "Confirm pt-PT is unused and pt-BR remains installed.",
+      "probes": [
+        {"kind": "package", "pattern": "hunspell-pt-pt"}
+      ]
+    },
+    {
+      "id": "spice-vdagent",
+      "label": "SPICE guest agent",
+      "risk": "green",
+      "operation": "remove-package",
+      "condition": "Confirm this system does not use SPICE.",
+      "probes": [
+        {"kind": "package", "pattern": "spice-vdagent"}
+      ]
+    },
+    {
+      "id": "orca-autostart",
+      "label": "Orca autostart",
+      "risk": "green",
+      "operation": "disable-autostart",
+      "condition": "Confirm assistive technology is not required.",
+      "probes": [
+        {"kind": "path", "pattern": "/etc/xdg/autostart/*orca*.desktop"},
+        {"kind": "path", "pattern": "~/.config/autostart/*orca*.desktop"}
+      ]
+    },
+    {
+      "id": "geoclue-demo-autostart",
+      "label": "Geoclue Demo autostart",
+      "risk": "green",
+      "operation": "disable-autostart",
+      "condition": "Confirm the demo agent is unused; do not remove Geoclue.",
+      "probes": [
+        {"kind": "path", "pattern": "/etc/xdg/autostart/*geoclue*.desktop"},
+        {"kind": "path", "pattern": "~/.config/autostart/*geoclue*.desktop"}
+      ]
+    },
+    {
+      "id": "motd-news",
+      "label": "MOTD news",
+      "risk": "green",
+      "operation": "disable-service",
+      "condition": "Confirm optional news only.",
+      "probes": [
+        {"kind": "unit", "pattern": "motd-news.timer"},
+        {"kind": "unit", "pattern": "motd-news.service"}
+      ]
+    },
+    {
+      "id": "ubuntu-report-insights",
+      "label": "Ubuntu Report / Insights",
+      "risk": "green",
+      "operation": "disable-optional",
+      "condition": "Confirm only optional reporting components.",
+      "probes": [
+        {"kind": "package", "pattern": "ubuntu-report"},
+        {"kind": "package", "pattern": "ubuntu-insights*"},
+        {"kind": "unit", "pattern": "ubuntu-insights.service"},
+        {"kind": "unit", "pattern": "ubuntu-insights.timer"}
+      ]
+    },
+    {
+      "id": "apt-cache",
+      "label": "APT download cache",
+      "risk": "green",
+      "operation": "clean-cache",
+      "condition": "Downloaded .deb files only; no package removal.",
+      "probes": [
+        {"kind": "path", "pattern": "/var/cache/apt/archives/*.deb"}
+      ],
+      "audit_verifier": "apt_downloads"
+    },
+    {
+      "id": "snap-excess",
+      "label": "Excess Snap revisions",
+      "risk": "green",
+      "operation": "remove-revision",
+      "condition": "Preserve active revision and previous reserve; verify candidates before promotion.",
+      "probes": [
+        {"kind": "snap", "pattern": "*"}
+      ],
+      "candidate_inventory_only": true
+    },
+    {
+      "id": "kernel-excess",
+      "label": "Excess kernels",
+      "risk": "green",
+      "operation": "remove-package",
+      "condition": "Preserve running and previous known-good kernel and kernel metapackages; verify candidates before promotion.",
+      "probes": [
+        {"kind": "package", "pattern": "linux-image-[0-9]*"},
+        {"kind": "package", "pattern": "linux-image-unsigned-[0-9]*"}
+      ],
+      "candidate_inventory_only": true
+    },
+    {
+      "id": "journal",
+      "label": "Old journal",
+      "risk": "yellow",
+      "operation": "clean-cache",
+      "condition": "Confirm retention and preserve recent diagnostics.",
+      "probes": [
+        {"kind": "path", "pattern": "/var/log/journal"},
+        {"kind": "path", "pattern": "/run/log/journal"}
+      ]
+    },
+    {
+      "id": "steam-cache",
+      "label": "Steam caches",
+      "risk": "yellow",
+      "operation": "clean-cache",
+      "condition": "Verify disposable caches, never games, prefixes or saves.",
+      "probes": [
+        {"kind": "path", "pattern": "~/.steam/steam/steamapps/shadercache"},
+        {"kind": "path", "pattern": "~/.local/share/Steam/steamapps/shadercache"}
+      ]
+    },
+    {
+      "id": "dev-cache",
+      "label": "Development caches",
+      "risk": "yellow",
+      "operation": "clean-cache",
+      "condition": "Verify disposable caches; preserve projects, environments and credentials.",
+      "probes": [
+        {"kind": "path", "pattern": "~/.cache/pip"},
+        {"kind": "path", "pattern": "~/.npm/_cacache"},
+        {"kind": "path", "pattern": "~/.cache/uv"}
+      ]
+    },
+    {
+      "id": "flux-cache",
+      "label": "FLUX caches",
+      "risk": "yellow",
+      "operation": "clean-cache",
+      "condition": "Verify disposable cache only; preserve models and outputs.",
+      "probes": [
+        {"kind": "path", "pattern": "~/.cache/huggingface"},
+        {"kind": "path", "pattern": "~/.cache/torch"}
+      ]
+    },
+    {
+      "id": "user-cache",
+      "label": "User cache",
+      "risk": "yellow",
+      "operation": "clean-cache",
+      "condition": "Review per application; do not clear ~/.cache indiscriminately.",
+      "probes": [
+        {"kind": "path", "pattern": "~/.cache"}
+      ]
+    },
+    {
+      "id": "cloud-init",
+      "label": "Cloud-init",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "cloud-init"},
+        {"kind": "unit", "pattern": "cloud-init.service"}
+      ]
+    },
+    {
+      "id": "sssd",
+      "label": "SSSD",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "sssd*"},
+        {"kind": "unit", "pattern": "sssd.service"}
+      ]
+    },
+    {
+      "id": "sysstat",
+      "label": "Sysstat",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "sysstat"},
+        {"kind": "unit", "pattern": "sysstat.service"},
+        {"kind": "unit", "pattern": "sysstat-collect.timer"}
+      ]
+    },
+    {
+      "id": "kdump-tools",
+      "label": "Kdump tools",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "kdump-tools"},
+        {"kind": "unit", "pattern": "kdump-tools.service"}
+      ]
+    },
+    {
+      "id": "modemmanager",
+      "label": "ModemManager",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "modemmanager"},
+        {"kind": "unit", "pattern": "ModemManager.service"}
+      ]
+    },
+    {
+      "id": "speech-dispatcher",
+      "label": "Speech Dispatcher",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "speech-dispatcher*"},
+        {"kind": "unit", "pattern": "speech-dispatcher.service"}
+      ]
+    },
+    {
+      "id": "ibus-m17n",
+      "label": "IBus m17n",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "ibus-m17n"}
+      ]
+    },
+    {
+      "id": "bluetooth-service",
+      "label": "Bluetooth service",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "unit", "pattern": "bluetooth.service"}
+      ]
+    },
+    {
+      "id": "syncthing",
+      "label": "Syncthing",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "syncthing"},
+        {"kind": "unit", "pattern": "syncthing.service"},
+        {"kind": "unit", "pattern": "syncthing@.service"},
+        {"kind": "command", "pattern": "syncthing"}
+      ]
+    },
+    {
+      "id": "openssh-server",
+      "label": "OpenSSH Server",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "openssh-server"},
+        {"kind": "unit", "pattern": "ssh.service"},
+        {"kind": "unit", "pattern": "ssh.socket"}
+      ]
+    },
+    {
+      "id": "mosh",
+      "label": "Mosh",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "mosh"}
+      ]
+    },
+    {
+      "id": "openvpn",
+      "label": "OpenVPN",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "openvpn"},
+        {"kind": "unit", "pattern": "openvpn.service"}
+      ]
+    },
+    {
+      "id": "avahi",
+      "label": "Avahi",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "avahi-daemon"},
+        {"kind": "unit", "pattern": "avahi-daemon.service"}
+      ]
+    },
+    {
+      "id": "gnome-remote-desktop",
+      "label": "GNOME Remote Desktop",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "gnome-remote-desktop"},
+        {"kind": "unit", "pattern": "gnome-remote-desktop.service"}
+      ]
+    },
+    {
+      "id": "localsearch-3",
+      "label": "LocalSearch 3",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "localsearch-3"},
+        {"kind": "command", "pattern": "localsearch-3"}
+      ]
+    },
+    {
+      "id": "printer-driver-escpr",
+      "label": "Epson ESC/P-R driver",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "printer-driver-escpr"}
+      ]
+    },
+    {
+      "id": "ding",
+      "label": "Desktop Icons NG",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "gnome-shell-extension-desktop-icons-ng"},
+        {"kind": "extension", "pattern": "ding@rastersoft.com"}
+      ]
+    },
+    {
+      "id": "tiling-assistant",
+      "label": "Tiling Assistant",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "gnome-shell-extension-tiling-assistant"},
+        {"kind": "extension", "pattern": "tiling-assistant@leleat-on-github"},
+        {"kind": "extension", "pattern": "tiling-assistant@ubuntu.com"}
+      ]
+    },
+    {
+      "id": "apport",
+      "label": "Apport",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "apport"},
+        {"kind": "unit", "pattern": "apport.service"}
+      ]
+    },
+    {
+      "id": "whoopsie",
+      "label": "Whoopsie",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "whoopsie"},
+        {"kind": "unit", "pattern": "whoopsie.service"}
+      ]
+    },
+    {
+      "id": "nvidia-container-toolkit",
+      "label": "NVIDIA Container Toolkit",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm service, hardware, accessibility, remote access or workflow dependency is unused before approval.",
+      "probes": [
+        {"kind": "package", "pattern": "nvidia-container-toolkit*"}
+      ]
+    },
+    {
+      "id": "snap-brave",
+      "label": "Brave (Snap)",
+      "risk": "yellow",
+      "operation": "remove-snap",
+      "condition": "Confirm application is unused and data is backed up.",
+      "probes": [
+        {"kind": "snap", "pattern": "brave"}
+      ]
+    },
+    {
+      "id": "snap-czkawka",
+      "label": "Czkawka (Snap)",
+      "risk": "yellow",
+      "operation": "remove-snap",
+      "condition": "Confirm application is unused and data is backed up.",
+      "probes": [
+        {"kind": "snap", "pattern": "czkawka"}
+      ]
+    },
+    {
+      "id": "snap-gopeed",
+      "label": "Gopeed (Snap)",
+      "risk": "yellow",
+      "operation": "remove-snap",
+      "condition": "Confirm application is unused and data is backed up.",
+      "probes": [
+        {"kind": "snap", "pattern": "gopeed"}
+      ]
+    },
+    {
+      "id": "snap-onlyoffice-desktopeditors",
+      "label": "OnlyOffice (Snap)",
+      "risk": "yellow",
+      "operation": "remove-snap",
+      "condition": "Confirm application is unused and data is backed up.",
+      "probes": [
+        {"kind": "snap", "pattern": "onlyoffice-desktopeditors"}
+      ]
+    },
+    {
+      "id": "snap-powershell",
+      "label": "PowerShell (Snap)",
+      "risk": "yellow",
+      "operation": "remove-snap",
+      "condition": "Confirm application is unused and data is backed up.",
+      "probes": [
+        {"kind": "snap", "pattern": "powershell"}
+      ]
+    },
+    {
+      "id": "lm-studio",
+      "label": "LM Studio",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "command", "pattern": "lms"},
+        {"kind": "command", "pattern": "lm-studio"},
+        {"kind": "path", "pattern": "~/.lmstudio"},
+        {"kind": "path", "pattern": "~/.local/share/applications/*lm*studio*.desktop"}
+      ]
+    },
+    {
+      "id": "antigravity",
+      "label": "Antigravity",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "antigravity"},
+        {"kind": "command", "pattern": "antigravity"}
+      ]
+    },
+    {
+      "id": "chatgpt",
+      "label": "ChatGPT",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "chatgpt"},
+        {"kind": "package", "pattern": "chatgpt-desktop"},
+        {"kind": "command", "pattern": "chatgpt"},
+        {"kind": "path", "pattern": "~/.local/share/applications/*chatgpt*.desktop"}
+      ]
+    },
+    {
+      "id": "hydralauncher",
+      "label": "HydraLauncher",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "hydralauncher"},
+        {"kind": "package", "pattern": "hydra-launcher"},
+        {"kind": "command", "pattern": "hydra-launcher"},
+        {"kind": "path", "pattern": "~/.local/share/applications/*hydra*launcher*.desktop"}
+      ]
+    },
+    {
+      "id": "openrgb",
+      "label": "OpenRGB",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "openrgb"},
+        {"kind": "command", "pattern": "openrgb"}
+      ]
+    },
+    {
+      "id": "qbittorrent",
+      "label": "qBittorrent",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "qbittorrent"},
+        {"kind": "command", "pattern": "qbittorrent"}
+      ]
+    },
+    {
+      "id": "vlc",
+      "label": "VLC",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "vlc"},
+        {"kind": "command", "pattern": "vlc"},
+        {"kind": "snap", "pattern": "vlc"}
+      ]
+    },
+    {
+      "id": "openjdk-17",
+      "label": "OpenJDK 17",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "openjdk-17-*"}
+      ]
+    },
+    {
+      "id": "openjdk-21",
+      "label": "OpenJDK 21",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "openjdk-21-*"}
+      ]
+    },
+    {
+      "id": "npm",
+      "label": "npm",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "npm"},
+        {"kind": "command", "pattern": "npm"}
+      ]
+    },
+    {
+      "id": "podman",
+      "label": "Podman",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "podman"},
+        {"kind": "command", "pattern": "podman"}
+      ]
+    },
+    {
+      "id": "nala",
+      "label": "Nala",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "nala"},
+        {"kind": "command", "pattern": "nala"}
+      ]
+    },
+    {
+      "id": "tesseract",
+      "label": "Tesseract",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Confirm unused application or development dependency; preserve user data.",
+      "probes": [
+        {"kind": "package", "pattern": "tesseract-ocr*"},
+        {"kind": "command", "pattern": "tesseract"}
+      ]
+    },
+    {
+      "id": "ubuntu-pro-detached",
+      "label": "Livepatch / Ubuntu Advantage (detached only)",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Only if subscription is independently confirmed detached; otherwise protected.",
+      "probes": [
+        {"kind": "package", "pattern": "ubuntu-advantage-tools"},
+        {"kind": "package", "pattern": "ubuntu-pro-client"},
+        {"kind": "snap", "pattern": "canonical-livepatch"}
+      ],
+      "unverified_risk": "red",
+      "lock_reason": "Ubuntu Pro detachment has not been verified; active protection must remain."
+    },
+    {
+      "id": "ubuntu-desktop-minimal",
+      "label": "Ubuntu desktop minimal",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "ubuntu-desktop-minimal"}
+      ],
+      "lock_reason": "Desktop integration."
+    },
+    {
+      "id": "kernel-metapackages",
+      "label": "HWE kernel metapackages",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "linux-generic*"},
+        {"kind": "package", "pattern": "linux-image-generic*"},
+        {"kind": "package", "pattern": "linux-headers-generic*"}
+      ],
+      "lock_reason": "Future kernel security updates."
+    },
+    {
+      "id": "kernel-reserve",
+      "label": "Running and reserve kernels",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "kernel", "pattern": "running"},
+        {"kind": "kernel", "pattern": "7.0.0-56*"},
+        {"kind": "kernel", "pattern": "7.0.0-48*"}
+      ],
+      "lock_reason": "Boot safety; running and previous known-good kernel always protected."
+    },
+    {
+      "id": "nvidia-graphics",
+      "label": "NVIDIA / PRIME / Mesa / Vulkan",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "nvidia-driver-*"},
+        {"kind": "package", "pattern": "nvidia-prime"},
+        {"kind": "package", "pattern": "libnvidia-*"},
+        {"kind": "package", "pattern": "linux-modules-nvidia-*"},
+        {"kind": "package", "pattern": "libgl*mesa*"},
+        {"kind": "package", "pattern": "mesa-*"},
+        {"kind": "package", "pattern": "libvulkan*"}
+      ],
+      "lock_reason": "Hybrid graphics, CUDA and gaming."
+    },
+    {
+      "id": "nvidia-services",
+      "label": "NVIDIA power and sleep services",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "unit", "pattern": "nvidia-powerd.service"},
+        {"kind": "unit", "pattern": "nvidia-suspend.service"},
+        {"kind": "unit", "pattern": "nvidia-resume.service"},
+        {"kind": "unit", "pattern": "nvidia-hibernate.service"}
+      ],
+      "lock_reason": "Power and suspend/resume."
+    },
+    {
+      "id": "dell-g15",
+      "label": "Dell G15 Daemon / Tray",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "dell-g15*"},
+        {"kind": "unit", "pattern": "dell-g15.service"},
+        {"kind": "unit", "pattern": "dell-g15-daemon.service"},
+        {"kind": "command", "pattern": "dell-g15-daemon"},
+        {"kind": "command", "pattern": "dell-g15-tray"}
+      ],
+      "lock_reason": "Notebook-specific management."
+    },
+    {
+      "id": "thermal-power",
+      "label": "Thermald / power profiles / switcheroo",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "thermald"},
+        {"kind": "package", "pattern": "power-profiles-daemon"},
+        {"kind": "package", "pattern": "switcheroo-control"},
+        {"kind": "unit", "pattern": "thermald.service"},
+        {"kind": "unit", "pattern": "power-profiles-daemon.service"},
+        {"kind": "unit", "pattern": "switcheroo-control.service"}
+      ],
+      "lock_reason": "Thermal, power and graphics management."
+    },
+    {
+      "id": "tailscale",
+      "label": "Tailscale",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "tailscale"},
+        {"kind": "unit", "pattern": "tailscaled.service"}
+      ],
+      "lock_reason": "Required connectivity."
+    },
+    {
+      "id": "security",
+      "label": "UFW / unattended-upgrades",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "ufw"},
+        {"kind": "package", "pattern": "unattended-upgrades"},
+        {"kind": "unit", "pattern": "ufw.service"},
+        {"kind": "unit", "pattern": "unattended-upgrades.service"}
+      ],
+      "lock_reason": "Firewall and security updates."
+    },
+    {
+      "id": "firmware",
+      "label": "fwupd refresh / Firmware Updater",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "fwupd"},
+        {"kind": "unit", "pattern": "fwupd-refresh.timer"},
+        {"kind": "unit", "pattern": "fwupd-refresh.service"},
+        {"kind": "snap", "pattern": "firmware-updater"}
+      ],
+      "lock_reason": "Firmware updates."
+    },
+    {
+      "id": "snap-infrastructure",
+      "label": "Snapd / Snap Store / active bases",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "snapd"},
+        {"kind": "snap", "pattern": "snapd"},
+        {"kind": "snap", "pattern": "snap-store"},
+        {"kind": "snap", "pattern": "bare"},
+        {"kind": "snap", "pattern": "core*"},
+        {"kind": "snap", "pattern": "gnome-*"},
+        {"kind": "snap", "pattern": "gtk-common-themes"}
+      ],
+      "lock_reason": "Snap infrastructure and active bases."
+    },
+    {
+      "id": "desktop-security",
+      "label": "Desktop Security Center / Prompting Client",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "snap", "pattern": "desktop-security-center"},
+        {"kind": "snap", "pattern": "prompting-client"}
+      ],
+      "lock_reason": "Desktop security integration."
+    },
+    {
+      "id": "gnome-integration",
+      "label": "Snapd prompting / Ubuntu Dock / AppIndicators",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "gnome-shell-extension-ubuntu-dock"},
+        {"kind": "package", "pattern": "gnome-shell-extension-appindicator"},
+        {"kind": "extension", "pattern": "ubuntu-dock@ubuntu.com"},
+        {"kind": "extension", "pattern": "ubuntu-appindicators@ubuntu.com"},
+        {"kind": "unit", "pattern": "snapd.prompting.service"}
+      ],
+      "lock_reason": "GNOME desktop integration."
+    },
+    {
+      "id": "audio-portals",
+      "label": "PipeWire / portals",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "pipewire*"},
+        {"kind": "package", "pattern": "xdg-desktop-portal*"},
+        {"kind": "package", "pattern": "wireplumber"}
+      ],
+      "lock_reason": "Audio and application integration."
+    },
+    {
+      "id": "bluez",
+      "label": "BlueZ package",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "bluez"}
+      ],
+      "lock_reason": "Bluetooth hardware and peripherals; service reviewed separately."
+    },
+    {
+      "id": "evolution-data-server",
+      "label": "Evolution Data Server",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "evolution-data-server*"}
+      ],
+      "lock_reason": "Desktop integration."
+    },
+    {
+      "id": "storage-polkit",
+      "label": "Udisks2 / GVFS / polkit",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "udisks2"},
+        {"kind": "package", "pattern": "gvfs*"},
+        {"kind": "package", "pattern": "polkit*"},
+        {"kind": "package", "pattern": "policykit-1"}
+      ],
+      "lock_reason": "Storage, device access and permissions."
+    },
+    {
+      "id": "fuse-android",
+      "label": "FUSE / Android udev rules",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "fuse*"},
+        {"kind": "package", "pattern": "libfuse*"},
+        {"kind": "package", "pattern": "android-sdk-platform-tools-common"},
+        {"kind": "path", "pattern": "/etc/udev/rules.d/*android*.rules"},
+        {"kind": "path", "pattern": "/usr/lib/udev/rules.d/*android*.rules"}
+      ],
+      "lock_reason": "AppImage and Android development."
+    },
+    {
+      "id": "ubuntu-pro-active",
+      "label": "Livepatch / Ubuntu Advantage (active or unknown)",
+      "risk": "red",
+      "operation": "protect",
+      "condition": "Do not prune.",
+      "probes": [
+        {"kind": "package", "pattern": "ubuntu-advantage-tools"},
+        {"kind": "package", "pattern": "ubuntu-pro-client"},
+        {"kind": "snap", "pattern": "canonical-livepatch"}
+      ],
+      "lock_reason": "Active or unverified Ubuntu Pro protection must not be pruned."
+    }
+  ]
+}

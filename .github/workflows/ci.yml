@@ -14,6 +14,8 @@ jobs:
           while IFS= read -r -d '' script; do
             bash -n "$script" || exit 1
           done < <(find . -name "*.sh" -print0)
+      - name: Validate pruning catalogue
+        run: python3 -I -B prune/planner.py --validate-catalog
       - name: Run tests
         run: |
           chmod +x run_tests.sh ucm.sh install.sh uninstall.sh update.sh lib/user_maint.sh tests/*.sh
