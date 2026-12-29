@@ -13,6 +13,9 @@ A modular, hardened system maintenance, preventive diagnostics, and cache cleanu
 
 Run `./ucm.sh --json-audit` as a normal user (Python 3 required). It reports inventory, conditional risk and NVIDIA health; it never executes pruning. New standalone --prune-plan simulates an explicit selection; the protected Polkit helper authenticates and seals the matching plan before apply, requiring a fresh administrator authorization, verified inverse, snapshot (except explicitly irrecoverable APT cache), and fresh checks. See [PRUNING.md](docs/PRUNING.md). Existing maintenance and the weekly timer are unchanged.
 
+### 1.11 hosted VM acceptance
+GitHub Actions runs a separate, disposable Ubuntu VM integration job: installation, normal-user audit/plan, actual root-protected helper through runner sudo, refusal tests, real APT archive removal and an honest irrecoverable rollback record, root/user history integrity, and a reversible synthetic autostart file adapter roundtrip. No maintenance timer is executed. Root test fixtures create an expired seal and a prior-use nonce receipt; sudo substitutes interactive Polkit. Full reversible batch with real Timeshift, NVIDIA hardware, complete systemd lifecycle and interactive pkexec remain separate acceptance gates. Unit/Bats mocks are not hardware/desktop validation. Do not run the hosted-VM harness on a workstation.
+
 ### Architecture & Safety (v1.11.0)
 - **Batched I/O Cleanup (`-xdev`):** Filters existing non-symlink cache directories confined under the target base and executes `find ... -xdev -mindepth 1 -delete` per module without crossing mount points.
 - **Process-Aware Guards (Fail-Closed):** Skips running browsers, Electron IDEs/agents (VS Code, VSCodium, Cursor, Codex, Antigravity, Hydra Launcher), Steam, and running Flatpak apps (`flatpak ps`), failing closed if process inspection is unavailable.
@@ -102,6 +105,8 @@ Ferramenta modular e endurecida de manutenção, diagnósticos preventivos e lim
 ### Backend de poda seletiva (1.11)
 
 Execute `./ucm.sh --json-audit` como usuário normal (Python 3 necessário). Relata inventário, risco condicional e saúde NVIDIA, sem executar poda. O novo --prune-plan simula seleção explícita; o helper Polkit protegido autentica e sela o plano antes da execução, exigindo nova autorização administrativa, inversa verificável, snapshot (exceto cache APT explicitamente irrecuperável) e nova validação. Veja [PRUNING.md](docs/PRUNING.md). A manutenção e o timer semanal continuam iguais.
+
+**Homologação em VM descartável:** job próprio do GitHub Actions instala o sistema, testa auditoria e planejamento sem root, helper real via sudo, recusas, exclusão real de arquivos do cache APT, histórico e reversão corretamente irrecuperável; testa também a restauração do arquivo de autostart sintético pelo adaptador. Selos expirados/nonce pré-consumido são fixtures controladas; sudo substitui autenticação interativa. Timeshift real, GPU NVIDIA, ciclo completo systemd, pkexec interativo e lote integralmente reversível permanecem fora dessa homologação. Não execute o harness em uma estação de trabalho.
 
 ### Arquitetura & Segurança (v1.11.0)
 - **Limpeza em Lote (`-xdev`):** Filtra diretórios existentes sem symlinks confinados sob o diretório base e executa `find ... -xdev -mindepth 1 -delete` sem cruzar pontos de montagem.

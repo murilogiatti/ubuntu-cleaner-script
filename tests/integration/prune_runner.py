@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Hosted Ubuntu VM only. Never run this acceptance suite on a workstation.
+
+Real installed CLI and root helper, real APT cache removal, no real Timeshift,
+no interactive Polkit. The root test harness explicitly substitutes only the
+authenticator and sets up controlled fixtures; it never alters production code.
+"""
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+INSTALLED = Path("/usr/local/lib/ucm")
+HELPER = INSTALLED / "prune/helper.sh"
+CLI = "/usr/local/sbin/ucm.sh"
+ARCHIVES = Path("/var/cache/apt/archives")
+RUNS = Path("/var/lib/ucm/prune/runs")
+DESKTOP = Path("/etc/xdg/autostart/geoclue-demo-agent.desktop")
+FIXTURE = b"[Desktop Entry]\nType=Application\nName=UCM disposable test fixture\nExec=/bin/true\nHidden=false\n"
+HERE = Path(__file__).resolve()
+ROOT = HERE.parents[2]
+
+
+def guard():
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    assert os.environ.get("RUNNER_OS") == "Linux"
+    assert "Ubuntu" in Path("/etc/os-release").read_text()
+
+
+def command(args, stdin=None, expected=0):
+    result = subprocess.run([str(a) for a in args], input=stdin, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
+    if result.returncode != expected:
+        raise AssertionError(f"{args[:3]}: expected {expected}, got {result.returncode}: "
+                             f"{result.stdout[-1500:]} {result.stderr[-1500:]}")
+    return result.stdout
+
+
+def root_fixture(operation, data=None):
+    # Explicit CI substitute for an interactive admin session, NOT Polkit acceptance.
+    return json.loads(command(["sudo", "-n", "env", "GITHUB_ACTIONS=true",
+                      "RUNNER_ENVIRONMENT=github-hosted", "RUNNER_OS=Linux",
+                      "/usr/bin/python3", "-I", "-B", HERE, "--root-fixture", operation],
+                      None if data is None else json.dumps(data)))
+
+
+def root_main(operation):
+    guard()
+    assert os.geteuid() == 0
+    spec = importlib.util.spec_from_file_location("runner_tx", INSTALLED / "prune/transaction.py")
+    tx = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tx)
+    tx.validate_installation()
+    if operation == "expired":
+        draft = json.load(sys.stdin)
+        uid = draft["manifest"]["uid"]
+        # Authentic expired token, no system clock changes and no waiting 15 min.
+        with tx.exclusive():
+            expired = tx.seal_plan(draft, uid, tx.Host(), tx.signing_key(),
+                                   now=int(time.time()) - tx.SEAL_TTL - 60)
+        print(json.dumps(expired))
+    elif operation == "consume":
+        sealed = json.load(sys.stdin)
+        uid = sealed["authorization"]["uid"]
+        with tx.exclusive():
+            tx.verify_seal(sealed, uid, tx.signing_key())
+            tx.consume_seal(sealed, "f" * 32)  # controlled prior-use receipt
+        print('{"consumed":true}')
+    elif operation == "desktop":
+        # Adapter-level real file roundtrip on a synthetic, inert fixture.
+        # NOT an apply/rollback batch and NOT proof of Timeshift recovery.
+        assert DESKTOP.read_bytes() == FIXTURE
+        before = tx.Host().autostart_state(DESKTOP)
+        mode_before = stat.S_IMODE(DESKTOP.stat().st_mode)
+        tx.Host().replace_autostart(before)
+        assert DESKTOP.read_bytes() != FIXTURE and b"Hidden=true" in DESKTOP.read_bytes()
+        tx.Host().replace_autostart(before, restore=True)
+        assert DESKTOP.read_bytes() == FIXTURE
+        assert stat.S_IMODE(DESKTOP.stat().st_mode) == mode_before
+        print(json.dumps({"restored_exact_bytes": True, "mode": oct(mode_before)}))
+    elif operation == "history":
+        run_id = json.load(sys.stdin)["run_id"]
+        assert re.fullmatch(r"[a-f0-9]{32}", run_id)
+        folder = RUNS / run_id
+        record_path = folder / "record.json"
+        tx.protected(record_path)
+        record = json.loads(record_path.read_text())
+        key_stat = tx.KEY.stat()
+        assert (key_stat.st_uid, key_stat.st_gid, stat.S_IMODE(key_stat.st_mode)) == (0, 0, 0o600)
+        assert stat.S_IMODE(RUNS.stat().st_mode) == 0o700
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+        assert stat.S_IMODE(record_path.stat().st_mode) == 0o600
+        assert tx.verify_seal(record["seal"], record["uid"], tx.signing_key(), historical=True) == record["plan"]
+        assert tx.digest(record["plan"]["manifest"]) == record["plan"]["hash"]
+        receipt = tx.USED / record["seal"]["authorization"]["nonce"]
+        tx.protected(receipt)
+        assert receipt.read_text().strip() == run_id
+        assert record["run_id"] == run_id and record["snapshot"] is None
+        assert [s["id"] for s in record["steps"]] == ["apt-cache"]
+        assert record["steps"][0]["state"] == "complete"
+        assert record["status"] == "rollback_partial"
+        assert record["steps"][0]["rollback"] == "irrecoverable"
+        print(json.dumps({"status": record["status"], "seal_verified": True,
+                          "nonce_receipt_verified": True, "private_modes_verified": True}))
+    else:
+        raise AssertionError("unknown fixture operation")
+
+
+def helper(action, document, expected=0):
+    # The actual installed root-protected helper and its sanitized environment.
+    # sudo is the runner's non-interactive auth stand-in; do not claim pkexec UI was tested.
+    raw = command(["sudo", "-n", "env", f"PKEXEC_UID={os.getuid()}", HELPER, action],
+                  json.dumps(document), expected=expected)
+    return json.loads(raw)
+
+
+def request(*ids, confirm=(), irrecoverable=False, evidence=None):
+    return {"ids": list(ids), "confirm": list(confirm), "irrecoverable": irrecoverable,
+            "evidence": evidence or {}}
+
+
+def plan(selection):
+    return json.loads(command([CLI, "--prune-plan"], json.dumps(selection)))
+
+
+def assert_blocked(draft, reason):
+    m = draft["manifest"]
+    assert not m["executable"], m
+    assert any(reason in b["reason"] for b in m["blocked"]), m["blocked"]
+    result = helper("seal", draft, expected=1)
+    assert "error" in result, result
+    print(f"PASS: blocked plan ({reason}) and root seal refused")
+
+
+def assert_refused(token, expected):
+    result = helper("apply", token, expected=1)
+    assert expected in result.get("error", ""), result
+    print(f"PASS: real helper refused {expected}")
+
+
+def package_fingerprint():
+    output = command(["dpkg-query", "-W", "-f=${binary:Package}\t${db:Status-Status}\t${Version}\n"])
+    return hashlib.sha256(output.encode()).hexdigest()
+
+
+def main():
+    guard()
+    assert os.getuid() > 0
+    assert HELPER.is_file() and Path(CLI).is_file()
+    assert not Path("/usr/bin/timeshift").exists(), "runner unexpectedly has Timeshift; do not fake absence"
+    assert not Path("/etc/timeshift/timeshift.json").exists()
+    print("1. Installed production wrapper/helper, running as normal user; sudo stands in for interactive Polkit.")
+    # Only a synthetic .deb in the VM. UCM can also select real pre-existing cache archives.
+    with tempfile.TemporaryDirectory(prefix="ucm-runner-") as tmp:
+        package = Path(tmp) / "fixture"
+        (package / "DEBIAN").mkdir(parents=True)
+        (package / "DEBIAN/control").write_text("Package: ucm-ci-cache-fixture\nVersion: 1.0\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: Disposable archive only, never installed\n")
+        artifact = Path(tmp) / "ucm-ci-cache-fixture_1.0_all.deb"
+        command(["dpkg-deb", "--build", package, artifact])
+        destination = ARCHIVES / artifact.name
+        assert not destination.exists()
+        command(["sudo", "-n", "install", "-o", "root", "-g", "root", "-m", "644", artifact, destination])
+        # Use a real exact, safe catalogued autostart path exclusively as a synthetic fixture.
+        assert not DESKTOP.exists() and not DESKTOP.is_symlink()
+        assert not list(DESKTOP.parent.glob("*geoclue*.desktop"))
+        desktop_source = Path(tmp) / "fixture.desktop"
+        desktop_source.write_bytes(FIXTURE)
+        command(["sudo", "-n", "install", "-d", "-m", "755", DESKTOP.parent])
+        command(["sudo", "-n", "install", "-o", "root", "-g", "root", "-m", "644", desktop_source, DESKTOP])
+
+        audit = json.loads(command([CLI, "--json-audit"]))
+        assert audit["mode"] == "read_only" and audit["execution_supported"] is False
+        assert len(audit["items"]) == 76
+        assert audit["nvidia"]["state"] == "not_applicable" and not audit["nvidia"]["pruning_blocked"], audit["nvidia"]
+        cache_item = next(i for i in audit["items"] if i["id"] == "apt-cache")
+        assert cache_item["effective_risk"] == "green" and cache_item["condition_verified"]
+        assert destination.exists()
+        print("2. PASS: real audit 76 items, no NVIDIA hardware, cache confirmed green")
+
+        green = plan(request("apt-cache", irrecoverable=True))
+        m = green["manifest"]
+        assert m["executable"] and not m["snapshot_required"], m["blocked"]
+        assert [o["id"] for o in m["operations"]] == ["apt-cache"]
+        assert m["operations"][0]["risk"] == "green"
+        assert m["operations"][0]["revert_mode"] == "none_irrecoverable"
+        expected_cache = {p.name for p in ARCHIVES.glob("*.deb")}
+        assert {a["name"] for a in m["operations"][0]["before"]} == expected_cache
+        assert destination.name in expected_cache
+        before_packages = package_fingerprint()
+        assert destination.exists(), "simulation mutated cache"
+        print(f"PASS: actual read-only plan enumerated {len(expected_cache)} archives, no mutation")
+
+        yellow = request("geoclue-demo-autostart", evidence={"geoclue-demo-autostart": "Synthetic unused fixture on hosted VM"})
+        assert_blocked(plan(yellow), "yellow confirmation required")
+        assert_blocked(plan(request("bluez", confirm=["bluez"], evidence={"bluez": "forced"})), "red rule is locked")
+        confirmed = request("geoclue-demo-autostart", confirm=["geoclue-demo-autostart"],
+                            evidence=yellow["evidence"])
+        no_snapshot = plan(confirmed)
+        assert no_snapshot["manifest"]["snapshot_required"]
+        assert [o["kind"] for o in no_snapshot["manifest"]["operations"]] == ["autostart"]
+        assert_blocked(no_snapshot, "Timeshift unavailable")
+        assert DESKTOP.read_bytes() == FIXTURE
+        print("3. PASS: yellow/red/snapshot guards hit on real planner and seal")
+
+        # Plain digest forged by an unprivileged user does not authenticate a plan.
+        assert_refused(green, "root-authenticated seal required")
+        token = helper("seal", green)
+        altered = copy.deepcopy(token)
+        altered["plan"]["manifest"]["request"]["irrecoverable"] = False
+        altered["plan"]["hash"] = hashlib.sha256(json.dumps(altered["plan"]["manifest"],
+                                        ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+                                        allow_nan=False).encode()).hexdigest()
+        assert_refused(altered, "MAC mismatch")
+        expired = root_fixture("expired", green)
+        assert_refused(expired, "authorization expired")
+        consumed = helper("seal", green)
+        assert root_fixture("consume", consumed)["consumed"]
+        assert_refused(consumed, "authorization already consumed")
+        assert destination.exists()
+        assert package_fingerprint() == before_packages
+        assert command(["sudo", "-n", "find", RUNS, "-mindepth", "1", "-maxdepth", "1", "-type", "d"]).strip() == ""
+        print("PASS: rejected requests created no execution record or mutation")
+
+        result = helper("apply", token)
+        assert result["status"] == "complete" and result["user_copy_written"], result
+        run_id = result["run_id"]
+        assert not set(p.name for p in ARCHIVES.glob("*.deb")) & expected_cache
+        assert not destination.exists()
+        assert package_fingerprint() == before_packages, "installed package state changed"
+        print(f"4. PASS: actual installed helper removed {len(expected_cache)} planned archives; package state unchanged")
+        replay = helper("apply", token, expected=1)
+        assert "error" in replay, replay
+        print("PASS: real completed-plan replay refused")
+        reversal = helper("rollback", {"run_id": run_id})
+        assert reversal["status"] == "rollback_partial"
+        assert reversal["steps"][0]["rollback"] == "irrecoverable"
+        assert not destination.exists() and package_fingerprint() == before_packages
+        print("PASS: real rollback request recorded cache irrecoverable, not falsely restored")
+        restored = root_fixture("desktop")
+        assert restored["restored_exact_bytes"] and DESKTOP.read_bytes() == FIXTURE
+        print("PASS: real reversible autostart adapter fixture (NOT a Timeshift-backed batch)")
+
+        history = root_fixture("history", {"run_id": run_id})
+        assert history["seal_verified"] and history["nonce_receipt_verified"] and history["private_modes_verified"]
+        user_path = Path.home() / ".local/state/ucm/runs" / (run_id + ".json")
+        user = json.loads(user_path.read_text())
+        assert user["run_id"] == run_id and user["status"] == "rollback_partial"
+        assert "seal" not in user and "plan" not in user and stat.S_IMODE(user_path.stat().st_mode) == 0o600
+        print("5. PASS: root history HMAC/digest/receipt and ownership/modes, sanitized user copy")
+        print("6. LIMITS: no interactive pkexec, NVIDIA GPU, real Timeshift, complete systemd lifecycle or full reversible batch. Expired/prior-use tokens are controlled root test fixtures. Existing mocked Bats cover these failure paths.")
+        print("HOSTED VM ACCEPTANCE PASSED")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--root-fixture":
+        root_main(sys.argv[2])
+    else:
+        main()
