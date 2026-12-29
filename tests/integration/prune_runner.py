@@ -212,8 +212,9 @@ def main():
         print("3. PASS: yellow/red/snapshot guards hit on real planner and seal")
 
         # Plain digest forged by an unprivileged user does not authenticate a plan.
-        assert_refused(green, "root-authenticated seal required")
+        # Obtain the initial trusted seal, which lazily creates the root key.
         token = helper("seal", green)
+        assert_refused(green, "root-authenticated seal required")
         altered = copy.deepcopy(token)
         altered["plan"]["manifest"]["request"]["irrecoverable"] = False
         altered["plan"]["hash"] = hashlib.sha256(json.dumps(altered["plan"]["manifest"],
