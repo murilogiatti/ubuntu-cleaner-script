@@ -4,6 +4,7 @@ import fnmatch
 import glob
 import json
 import os
+import pwd
 from pathlib import Path
 import shutil
 import stat
@@ -52,6 +53,8 @@ def load_catalog():
             raise ValueError("unknown audit verifier")
         if item.get("unverified_risk") not in (None, "red", "yellow"):
             raise ValueError("invalid unverified risk")
+        if item["risk"] == "red" and item.get("unverified_risk") not in (None, "red"):
+            raise ValueError("red rule cannot be downgraded")
         seen.add(item["id"])
     return data
 
@@ -98,6 +101,12 @@ class Inventory:
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass
         self.units = {}
+        try:
+            self.home = pwd.getpwuid(os.getuid()).pw_dir
+            if not os.path.isabs(self.home):
+                self.home = None
+        except KeyError:
+            self.home = None
 
     def probe(self, probe):
         kind, pattern = probe["kind"], probe["pattern"]
@@ -119,11 +128,11 @@ class Inventory:
                                         size_bytes=size if type(size) is int and size >= 0 else None))
         elif kind == "unit":
             if pattern not in self.units:
-                _, output = call("prune_audit.sh", "unit", pattern)
-                self.units[pattern] = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
-            props = self.units[pattern]
+                code, output = call("prune_audit.sh", "unit", pattern)
+                self.units[pattern] = (code, dict(line.split("=", 1) for line in output.splitlines() if "=" in line))
+            code, props = self.units[pattern]
             load = props.get("LoadState")
-            unknown = not load or load == "error"
+            unknown = code != 0 or not load or load in {"error", "bad-setting"} or not props.get("ActiveState")
             if not unknown and load != "not-found":
                 matches.append(dict(name=pattern, state=props.get("ActiveState", "unknown"),
                                     enabled=props.get("UnitFileState"), load=load, size_bytes=None))
@@ -136,7 +145,13 @@ class Inventory:
                      ["/usr/share/gnome-shell/extensions/" + pattern,
                       "~/.local/share/gnome-shell/extensions/" + pattern])
             for path in paths:
-                expanded = os.path.expanduser(path)
+                if path.startswith("~/"):
+                    if self.home is None:
+                        unknown = True
+                        continue
+                    expanded = os.path.join(self.home, path[2:])
+                else:
+                    expanded = path
                 # Only static catalogue globs; no recursive walk or directory size measurement.
                 parent = Path(expanded)
                 while glob.has_magic(str(parent)):
@@ -182,7 +197,7 @@ def classify(item, probes):
     verified = (item.get("audit_verifier") == "apt_downloads" and present and not unknown
                 and all(m["state"] == "present" and m["size_bytes"] is not None
                         for p in probes for m in p["matches"]))
-    effective = risk if verified else item.get("unverified_risk", "yellow" if risk == "green" else risk)
+    effective = risk if risk == "red" or verified else item.get("unverified_risk", "yellow" if risk == "green" else risk)
     # An installed kernel or Snap is inventory evidence, not proof of an excess revision.
     if item.get("candidate_inventory_only") and state == "present":
         state = "unknown"
@@ -217,6 +232,7 @@ if __name__ == "__main__":
             print(json.dumps(audit(), ensure_ascii=False))
         else:
             raise ValueError("invalid arguments")
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except Exception as exc:
+        # Emit one structured failure even for unexpected inventory/catalogue errors.
         print(json.dumps({"error": str(exc), "execution_supported": False}))
         sys.exit(1)

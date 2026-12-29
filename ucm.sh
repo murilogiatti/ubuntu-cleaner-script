@@ -23,7 +23,13 @@ for _ucm_arg in "$@"; do
             printf '%s\n' '{"error":"python3 is required for --json-audit","execution_supported":false}'
             exit 1
         fi
-        exec python3 -I -B "$SCRIPT_DIR/prune/planner.py"
+        # The installed wrapper points to ucm.sh; also support a direct symlink.
+        if ! _ucm_real_script=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null) ||
+            [[ ! -r "${_ucm_real_script%/*}/prune/planner.py" ]]; then
+            printf '%s\n' '{"error":"cannot locate pruning planner","execution_supported":false}'
+            exit 1
+        fi
+        exec python3 -I -B "${_ucm_real_script%/*}/prune/planner.py"
     fi
 done
 

@@ -24,6 +24,24 @@ case "$SERVICE_REPLY" in
 healthy) printf 'LoadState=loaded\nActiveState=inactive\nResult=success\n';;
 failed) printf 'LoadState=loaded\nActiveState=failed\nResult=exit-code\n';;
 unknown) exit 1;;
+never-run)
+    case "${@: -1}" in
+        nvidia-suspend.service|nvidia-resume.service|nvidia-hibernate.service)
+            printf 'LoadState=loaded\nActiveState=inactive\nResult=\n';;
+        *) printf 'LoadState=loaded\nActiveState=active\nResult=success\n';;
+    esac;;
+persistent-empty) printf 'LoadState=loaded\nActiveState=inactive\nResult=\n';;
+sleep-failed)
+    case "${@: -1}" in
+        nvidia-suspend.service) printf 'LoadState=loaded\nActiveState=inactive\nResult=exit-code\n';;
+        *) printf 'LoadState=loaded\nActiveState=active\nResult=success\n';;
+    esac;;
+sleep-missing-result)
+    case "${@: -1}" in
+        nvidia-suspend.service) printf 'LoadState=loaded\nActiveState=inactive\n';;
+        *) printf 'LoadState=loaded\nActiveState=active\nResult=success\n';;
+    esac;;
+partial-service) printf 'LoadState=loaded\nActiveState=active\nResult=success\n'; exit 1;;
 esac
 MOCK
     chmod +x "$FIX/bin/"*
@@ -132,4 +150,120 @@ assert p.classify(catalog["ubuntu-pro-detached"],observe("present"))["locked"]
 assert p.classify(catalog["spice-vdagent"],observe("present"))["effective_risk"]=="yellow"
 assert p.classify(catalog["apt-cache"],[{"kind":"path","pattern":"*.deb","state":"present","partial":False,"matches":[{"name":"file.deb","state":"present","size_bytes":30}]}])["effective_risk"]=="green"
 PY
+}
+
+@test "Corrupt or unreadable catalog and unexpected schema errors return JSON without traceback" {
+    mkdir -p "$FIX/copy/prune"
+    cp "$ROOT/prune/planner.py" "$FIX/copy/prune/"
+    cp "$ROOT/ucm.sh" "$FIX/copy/"
+    printf '\377\n' > "$FIX/copy/prune/catalog.json"
+    run "$FIX/copy/ucm.sh" --json-audit
+    [ "$status" -eq 1 ]
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "error" in d and not d["execution_supported"]' "$output"
+    printf '{"schema_version":1,"items":[null]}\n' > "$FIX/copy/prune/catalog.json"
+    run "$FIX/copy/ucm.sh" --json-audit
+    [ "$status" -eq 1 ]
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "error" in d and not d["execution_supported"]' "$output"
+    chmod 000 "$FIX/copy/prune/catalog.json"
+    run "$FIX/copy/ucm.sh" --json-audit
+    [ "$status" -eq 1 ]
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "error" in d and not d["execution_supported"]' "$output"
+}
+
+@test "Red rule cannot be downgraded by unverified_risk; all current rules honor fallback" {
+    mkdir -p "$FIX/copy/prune"
+    cp "$ROOT/prune/planner.py" "$FIX/copy/prune/"
+    python3 - "$ROOT/prune/catalog.json" "$FIX/copy/prune/catalog.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+red=[i for i in d["items"] if i["risk"]=="red"]
+assert all(i.get("unverified_risk") in (None,"red") for i in red)
+green=[i for i in d["items"] if i["risk"]=="green" and not i.get("audit_verifier")]
+assert all(i.get("unverified_risk","yellow")=="yellow" for i in green)
+red[0]["unverified_risk"]="yellow"
+with open(sys.argv[2],"w") as f: json.dump(d,f)
+PY
+    run python3 -I -B "$FIX/copy/prune/planner.py" --validate-catalog
+    [ "$status" -eq 1 ]
+    python3 -c 'import json,sys; assert json.loads(sys.argv[1])["error"]=="red rule cannot be downgraded"' "$output"
+}
+
+@test "Partial PCI inventory blocks even with a confirmed NVIDIA GPU" {
+    mkdir -p "$FIX/pci/unreadable"
+    printf '0x1002\n' > "$FIX/pci/unreadable/vendor"
+    run gate
+    [[ "$output" == $'blocked\tpci_inventory_unavailable\t' ]]
+}
+
+@test "Invalid PCI evidence is not treated as no NVIDIA GPU" {
+    printf 'invalid\n' > "$FIX/pci/gpu/vendor"
+    run gate
+    [[ "$output" == $'blocked\tpci_inventory_unavailable\t' ]]
+}
+
+@test "Inactive NVIDIA sleep hooks with explicit empty Result are healthy before first run" {
+    export SERVICE_REPLY=never-run
+    run gate
+    [[ "$output" == $'healthy\tnvidia_checks_passed\t595.112.07' ]]
+}
+
+@test "Persistent NVIDIA services with empty Result remain blocked" {
+    export SERVICE_REPLY=persistent-empty
+    run gate
+    [[ "$output" == $'blocked\tnvidia_service_unverified\t595.112.07' ]]
+}
+
+@test "Inactive sleep hook with failed Result remains blocked" {
+    export SERVICE_REPLY=sleep-failed
+    run gate
+    [[ "$output" == $'blocked\tnvidia_service_failed\t595.112.07' ]]
+}
+
+@test "Missing Result on sleep hook and nonzero service query remain blocked" {
+    export SERVICE_REPLY=sleep-missing-result
+    run gate
+    [[ "$output" == $'blocked\tnvidia_service_unverified\t595.112.07' ]]
+    export SERVICE_REPLY=partial-service
+    run gate
+    [[ "$output" == $'blocked\tnvidia_service_unverified\t595.112.07' ]]
+}
+
+@test "Unit probe treats nonzero return code as unknown despite apparently valid output" {
+    python3 - "$ROOT/prune/planner.py" <<'PY'
+import importlib.util,sys
+sys.dont_write_bytecode=True
+spec=importlib.util.spec_from_file_location("planner",sys.argv[1])
+p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
+i=p.Inventory.__new__(p.Inventory);i.units={}
+p.call=lambda *a:(1,"LoadState=loaded\nActiveState=active\n")
+assert i.probe({"kind":"unit","pattern":"test.service"})["state"]=="unknown"
+p.call=lambda *a:(0,"LoadState=not-found\nActiveState=inactive\n")
+assert i.probe({"kind":"unit","pattern":"missing.service"})["state"]=="absent"
+p.call=lambda *a:(0,"LoadState=loaded\nActiveState=active\n")
+assert i.probe({"kind":"unit","pattern":"present.service"})["state"]=="present"
+PY
+}
+
+@test "Home-relative probes use OS account home, not an overridden HOME" {
+    mkdir -p "$FIX/account-home" "$FIX/env-home"
+    touch "$FIX/account-home/marker"
+    HOME="$FIX/env-home" python3 - "$ROOT/prune/planner.py" "$FIX/account-home" <<'PY'
+import importlib.util,sys,types
+sys.dont_write_bytecode=True
+spec=importlib.util.spec_from_file_location("planner",sys.argv[1])
+p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
+p.call=lambda *args:(1,"")
+p.pwd.getpwuid=lambda uid:types.SimpleNamespace(pw_dir=sys.argv[2])
+i=p.Inventory()
+assert i.probe({"kind":"path","pattern":"~/marker"})["state"]=="present"
+i.home=None
+assert i.probe({"kind":"path","pattern":"~/marker"})["state"]=="unknown"
+PY
+}
+
+@test "Audit CLI invoked via symlink locates planner and emits JSON" {
+    ln -s "$ROOT/ucm.sh" "$FIX/linked-ucm"
+    run "$FIX/linked-ucm" --json-audit
+    [ "$status" -eq 0 ]
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["mode"]=="read_only" and not d["execution_supported"]' "$output"
 }
