@@ -23,3 +23,51 @@ jobs:
       - name: ShellCheck
         run: |
           find . -name "*.sh" -exec shellcheck -x {} +
+  integration-hosted-vm:
+    name: Integration / disposable Ubuntu VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Guard hosted VM and install real UCM (disable weekly execution)
+        shell: bash
+        run: |
+          set -x
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$GITHUB_ACTIONS" = true
+          test "$(id -u)" -ne 0
+          # Prevent the installer's real timer from launching ordinary maintenance.
+          # Runtime drop-in survives install; no weekly cleanup is part of this job.
+          sudo install -d -m 755 /etc/systemd/system/ucm.service.d
+          printf '[Unit]\nConditionPathExists=/run/ucm-ci-never-enable-weekly\n' |
+            sudo tee /etc/systemd/system/ucm.service.d/ci-inhibit.conf >/dev/null
+          test ! -e /run/ucm-ci-never-enable-weekly
+          sudo stat -c '%u:%g %a %n' / /usr /usr/local /usr/local/lib /usr/share /usr/share/polkit-1 /usr/share/polkit-1/actions /var /var/lib || true
+          # Hosted image grants write access on these Polkit ancestors.
+          # Demonstrate fail-closed installation, then prepare only those directories
+          # in this disposable VM. Never weaken UCM's root trust checks.
+          for dir in /usr/share /usr/share/polkit-1 /usr/share/polkit-1/actions; do
+            if test -e "$dir"; then
+              test ! -L "$dir"
+              test "$(stat -c '%u:%g' "$dir")" = 0:0
+              sudo chmod go-w "$dir"
+            fi
+          done
+          sudo bash ./install.sh
+          if test -d /run/systemd/system; then
+            sudo systemctl disable --now ucm.timer || true
+          fi
+          sudo stat -c '%u:%g %a %n' /usr/local/lib/ucm/prune/helper.sh /var/lib/ucm/prune/runs
+      - name: Exercise installed CLI and helper, real cache, controlled refusal fixtures
+        shell: bash
+        run: |
+          python3 -I -B tests/integration/prune_runner.py
+      - name: State acceptance boundaries
+        if: always()
+        run: |
+          echo 'Real: installed CLI/helper under sudo, audit, plan, cache removal and irrecoverable rollback history, reversible file adapter.'
+          echo 'Fixtures: expired/reused authorization, synthetic cache archive and autostart; sudo substitutes interactive Polkit.'
+          echo 'Not covered: real Timeshift, NVIDIA hardware, complete systemd lifecycle, interactive pkexec, full reversible batch.'

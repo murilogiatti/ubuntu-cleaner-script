@@ -1,0 +1,887 @@
+#!/usr/bin/env python3
+"""Selective planning and execution. All production mutation goes through the installed helper."""
+import base64
+import configparser
+import contextlib
+import fcntl
+import hashlib
+import hmac
+import importlib.util
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import secrets
+import stat
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parent.parent
+INSTALLED = Path("/usr/local/lib/ucm")
+RUNS = Path("/var/lib/ucm/prune/runs")
+KEY = RUNS.parent / "plan-hmac.key"
+USED = RUNS.parent / "used-authorizations"
+SEAL_TTL = 900
+LOCK = Path("/run/ucm.lock")
+CACHE = Path("/var/cache/apt/archives")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
+MAX_INPUT = 2 * 1024 * 1024
+PKG = re.compile(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9][a-z0-9-]*)?")
+UNIT = re.compile(r"[A-Za-z0-9_.@-]+\.(?:service|socket|timer)")
+HEX = re.compile(r"[a-f0-9]{64}")
+
+
+class Refused(RuntimeError):
+    pass
+
+
+def require(ok, reason):
+    if not ok:
+        raise Refused(reason)
+
+
+def canonical(data):
+    return json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def digest(data):
+    return hashlib.sha256(canonical(data)).hexdigest()
+
+
+def file_hash(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def no_duplicates(pairs):
+    obj = {}
+    for k, v in pairs:
+        require(k not in obj, "duplicate JSON key")
+        obj[k] = v
+    return obj
+
+
+def read_json(stream):
+    raw = stream.read(MAX_INPUT + 1)
+    require(len(raw) <= MAX_INPUT, "input too large")
+    return json.loads(raw, object_pairs_hook=no_duplicates,
+                      parse_constant=lambda _: (_ for _ in ()).throw(Refused("invalid number")))
+
+
+def protected(path, directory=False):
+    """Root-owned, not writable by group/world, no symlink anywhere."""
+    for p in [*reversed(path.parents), path]:
+        s = p.lstat()
+        require(s.st_uid == 0 and s.st_gid == 0 and not s.st_mode & 0o022 and not stat.S_ISLNK(s.st_mode),
+                f"unprotected path: {p}")
+        require(stat.S_ISDIR(s.st_mode) if p != path or directory else stat.S_ISREG(s.st_mode),
+                f"unexpected file type: {p}")
+
+
+def validate_installation():
+    require(os.geteuid() == 0 and ROOT == INSTALLED and
+            Path(os.path.abspath(__file__)) == INSTALLED / "prune/transaction.py",
+            "installed root helper required")
+    for p in (INSTALLED, INSTALLED / "lib", INSTALLED / "prune"):
+        protected(p, directory=True)
+    for rel in ("prune/helper.sh", "prune/transaction.py", "prune/planner.py",
+                "prune/catalog.json", "lib/prune_ops.sh", "lib/prune_audit.sh", "lib/gpu_health.sh"):
+        protected(INSTALLED / rel)
+
+
+def load_planner():
+    # Refuse before importing any project code when called as an elevated entry point.
+    if __name__ == "__main__" and sys.argv[1:] != ["plan"]:
+        validate_installation()
+    spec = importlib.util.spec_from_file_location("ucm_planner", ROOT / "prune/planner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+planner = None
+
+
+def private_history():
+    for p in (RUNS.parent.parent, RUNS.parent, RUNS, USED):
+        p.mkdir(mode=0o700, exist_ok=True)
+        protected(p, directory=True)
+        require(p.stat().st_mode & 0o777 == 0o700, "history must be root-private")
+
+
+def signing_key(create=False):
+    # Caller holds the shared lock. Never accept a path or key from stdin.
+    if create and not KEY.exists():
+        fd = os.open(KEY, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(32))
+            f.flush()
+            os.fsync(f.fileno())
+        dfd = os.open(KEY.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    protected(KEY)
+    st = KEY.lstat()
+    require(st.st_mode & 0o777 == 0o600 and st.st_nlink == 1, "unsafe signing key")
+    with KEY.open("rb") as f:
+        key = f.read(33)
+    require(len(key) == 32, "invalid signing key")
+    return key
+
+
+def seal_plan(plan, uid, host, key, now=None):
+    verify_plan(plan, uid, host)
+    now = int(time.time()) if now is None else now
+    body = {"plan": plan, "authorization": {"uid": uid, "issued": now,
+            "expires": now + SEAL_TTL, "nonce": secrets.token_hex(16)}}
+    return {**body, "mac": hmac.new(key, canonical(body), hashlib.sha256).hexdigest()}
+
+
+def verify_seal(sealed, uid, key, now=None, historical=False):
+    require(type(sealed) is dict and set(sealed) == {"plan", "authorization", "mac"},
+            "root-authenticated seal required")
+    body = {k: sealed[k] for k in ("plan", "authorization")}
+    mac = sealed["mac"]
+    require(type(mac) is str and HEX.fullmatch(mac) and
+            hmac.compare_digest(mac, hmac.new(key, canonical(body), hashlib.sha256).hexdigest()),
+            "root authorization MAC mismatch")
+    auth = body["authorization"]
+    require(auth["uid"] == uid and body["plan"]["manifest"]["uid"] == uid,
+            "authorization belongs to another caller")
+    require(type(auth["issued"]) is int and type(auth["expires"]) is int and
+            auth["expires"] - auth["issued"] == SEAL_TTL and
+            re.fullmatch(r"[a-f0-9]{32}", auth["nonce"]), "invalid authorization")
+    now = int(time.time()) if now is None else now
+    require(historical or auth["issued"] <= now <= auth["expires"], "authorization expired")
+    return body["plan"]
+
+
+def consume_seal(sealed, run_id):
+    # Persist the single-use nonce before any mutation, including snapshots.
+    nonce = sealed["authorization"]["nonce"]
+    try:
+        fd = os.open(USED / nonce, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        raise Refused("authorization already consumed") from None
+    with os.fdopen(fd, "w") as f:
+        f.write(run_id + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    dfd = os.open(USED, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def cache_meta(path):
+    protected(path)
+    s = path.lstat()
+    require(s.st_nlink == 1 and path.parent == CACHE and path.name.endswith(".deb"), "unsafe cache file")
+    return {"name": path.name, "dev": s.st_dev, "ino": s.st_ino, "size": s.st_size,
+            "mtime": s.st_mtime_ns, "ctime": s.st_ctime_ns}
+
+
+def fields(output):
+    return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+
+
+def apt_sections(output):
+    return [dict(line.split(": ", 1) for line in section.splitlines() if ": " in line)
+            for section in output.split("\n\n")]
+
+
+def removed_by_simulation(output, target):
+    removed = []
+    for line in output.splitlines():
+        if re.match(r"^(Inst|Conf|Purg)\s", line):
+            raise Refused("unexpected APT operation")
+        if line.startswith("Remv "):
+            removed.append(line.split()[1])
+    require(removed == [target], "APT would remove an unexpected dependency or cannot simulate")
+    return removed
+
+
+class Host:
+    """Real adapter. Tests substitute this object, never PATH or a privileged test switch."""
+    def op(self, action, *args, timeout=60):
+        p = subprocess.run(["/bin/bash", str(ROOT / "lib/prune_ops.sh"), action, *args],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                           env=ENV, cwd="/", timeout=timeout)
+        require(p.returncode == 0, f"{action} failed ({p.returncode})")
+        return p.stdout
+
+    def inventory(self, uid):
+        inv = planner.Inventory()
+        inv.home = pwd.getpwuid(uid).pw_dir
+        return inv
+
+    def gpu(self):
+        return planner.gpu_health()
+
+    def boot(self):
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+    def package_state(self, name, inv):
+        require(PKG.fullmatch(name) and name in inv.packages, "package not installed")
+        version, size = inv.packages[name]
+        manual = set(self.op("package-manual").splitlines())
+        auto = set(self.op("package-auto").splitlines())
+        held = set(self.op("package-hold").splitlines())
+        base = name.split(":")[0]
+        aliases = {name, base}
+        require(bool(aliases & manual) != bool(aliases & auto) and not aliases & held,
+                "package mark unavailable or package held")
+        removed = removed_by_simulation(self.op("apt-sim", name), name)
+        units = set()
+        for line in self.op("package-files", name).splitlines():
+            if re.match(r"^/(?:usr/)?lib/systemd/system/[^/]+$", line):
+                unit = Path(line).name
+                if UNIT.fullmatch(unit):
+                    units.add(unit)
+        units = self.unit_states(units)
+        # Bind the rollback archive to installed architecture as well as exact version.
+        arch = self.op("package-arch", name).strip()
+        require(re.fullmatch(r"[a-z0-9-]+", arch), "installed architecture not verified")
+        meta = self.op("apt-metadata", name)
+        allowed_hashes = {x.get("SHA256") for x in apt_sections(meta)
+                          if x.get("Package") == base and x.get("Version") == version and x.get("Architecture") == arch}
+        artifact = None
+        for path in sorted(CACHE.glob(base + "_*.deb")):
+            try:
+                info = cache_meta(path)
+                deb = apt_sections(self.op("deb-info", str(path)))[0]
+                if deb.get("Package") != base or deb.get("Version") != version or deb.get("Architecture") != arch:
+                    continue
+                h = file_hash(path)
+                if h in allowed_hashes and HEX.fullmatch(h):
+                    artifact = dict(info, sha256=h, architecture=deb.get("Architecture"))
+                    break
+            except (OSError, Refused):
+                continue
+        require(artifact is not None, "exact local APT archive with repository SHA256 unavailable")
+        return {"name": name, "version": version, "manual": bool(aliases & manual),
+                "units": units, "artifact": artifact, "removed": removed, "size_bytes": size}
+
+    def unit_states(self, names):
+        states = {}
+        for name in sorted(names):
+            require(UNIT.fullmatch(name) and not name.startswith("-") and "@." not in name, "unsupported unit")
+            p = fields(self.op("unit-info", name))
+            if p.get("LoadState") == "not-found":
+                continue
+            require(p.get("Id") == name and p.get("LoadState") in ("loaded", "masked") and
+                    p.get("NeedDaemonReload") == "no" and p.get("UnitFileState") in ("enabled", "disabled", "masked", "static") and
+                    p.get("ActiveState") in ("active", "inactive"), "unit state is not exactly reversible")
+            require(p.get("UnitFileState") != "masked" or p.get("ActiveState") == "inactive",
+                    "active masked unit cannot be exactly restored")
+            states[name] = p
+        for p in states.values():
+            require(set((p.get("Triggers", "") + " " + p.get("TriggeredBy", "")).split()) <= set(states),
+                    "associated sockets/timers outside audited unit set")
+        return states
+
+    def autostart_state(self, path):
+        require(path.parent == Path("/etc/xdg/autostart") and
+                path.name in ("orca-autostart.desktop", "geoclue-demo-agent.desktop"),
+                "autostart path outside audited system entries")
+        protected(path)
+        st = path.stat()
+        require(st.st_nlink == 1 and st.st_size <= 65536, "unsafe desktop entry")
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+        parser = configparser.ConfigParser(interpolation=None, strict=True)
+        parser.optionxform = str
+        parser.read_string(text)
+        require("Desktop Entry" in parser and parser["Desktop Entry"].get("Type") == "Application" and parser["Desktop Entry"].get("Exec") and parser["Desktop Entry"].get("Hidden", "false").lower() == "false",
+                "desktop entry already disabled or unsupported")
+        # Preserve comments/translations/format; set only Hidden in the main group.
+        lines = text.splitlines(keepends=True)
+        start = next(i for i, line in enumerate(lines) if line.strip() == "[Desktop Entry]")
+        end = next((i for i in range(start+1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+        keys = [i for i in range(start+1, end) if re.match(r"^Hidden\s*=", lines[i])]
+        if keys:
+            lines[keys[0]] = "Hidden=true\n"
+        else:
+            lines.insert(start+1, "Hidden=true\n")
+        disabled = "".join(lines).encode()
+        return {"path": str(path), "original": base64.b64encode(raw).decode(),
+                "disabled": base64.b64encode(disabled).decode(), "mode": stat.S_IMODE(st.st_mode),
+                "gid": st.st_gid, "sha256": hashlib.sha256(raw).hexdigest()}
+
+    def replace_autostart(self, before, restore=False):
+        path = Path(before["path"])
+        protected(path)
+        require(path.stat().st_nlink == 1, "unsafe desktop link")
+        original = base64.b64decode(before["original"], validate=True)
+        disabled = base64.b64decode(before["disabled"], validate=True)
+        expected, desired = (disabled, original) if restore else (original, disabled)
+        now = path.read_bytes()
+        if now == desired:
+            return
+        require(now == expected, "desktop entry changed outside UCM")
+        temp = path.with_name(".ucm-" + uuid.uuid4().hex)
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, before["mode"])
+        try:
+            with os.fdopen(fd, "wb") as f:
+                os.fchown(f.fileno(), 0, before["gid"])
+                os.fchmod(f.fileno(), before["mode"])
+                f.write(desired)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def cache(self):
+        return [cache_meta(p) for p in sorted(CACHE.glob("*.deb"))]
+
+    def snap_evidence(self, item, inv):
+        selected = [] if inv.snaps is None else [s for s in inv.snaps if any(
+            planner.fnmatch.fnmatchcase(s.get("name", ""), p["pattern"]) for p in item["probes"])]
+        local = []
+        for s in selected:
+            n, r = str(s.get("name", "")), str(s.get("revision", ""))
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", n) or not re.fullmatch(r"[0-9]+", r):
+                continue
+            p = Path("/var/lib/snapd/snaps") / f"{n}_{r}.snap"
+            try:
+                protected(p)
+                local.append({"name": n, "revision": r, "bytes": p.stat().st_size,
+                              "policy": "local file observed; exact offline restoration of disabled state unverified"})
+            except OSError:
+                pass
+            except Refused:
+                pass
+        candidates, reserve = planner.snap_candidates(inv)
+        return {"local_artifacts": local, "reserve": reserve, "candidates": candidates,
+                "policy": "automatic removal denied: no audited exact offline inverse"}
+
+    def snapshot_status(self):
+        return {"available": Path("/usr/bin/timeshift").is_file(),
+                "configured": Path("/etc/timeshift/timeshift.json").is_file()}
+
+    def create_snapshot(self, run_id):
+        # Conservative supported layout: configured RSYNC destination already mounted.
+        cfg = Path("/etc/timeshift/timeshift.json")
+        protected(cfg)
+        d = json.loads(cfg.read_text())
+        require(str(d.get("btrfs_mode")).lower() == "false", "only verified RSYNC layout supported")
+        device = d.get("backup_device_uuid")
+        require(isinstance(device, str) and re.fullmatch(r"[a-fA-F0-9-]{4,64}", device), "snapshot device unknown")
+        p = subprocess.run(["/usr/bin/findmnt", "-rn", "-o", "TARGET", "--source", "UUID=" + device],
+                           capture_output=True, text=True, env=ENV, timeout=10)
+        destinations = p.stdout.splitlines()
+        require(p.returncode == 0 and len(destinations) == 1, "snapshot destination must be mounted")
+        mount = Path(destinations[0])
+        require(mount.is_absolute(), "invalid snapshot mount")
+        protected(mount, directory=True)
+        store = mount / "timeshift/snapshots"
+        if store.exists():
+            protected(store, directory=True)
+        root = shutil.disk_usage("/")
+        free = shutil.disk_usage(mount).free
+        require(free >= root.used + 1024**3, "insufficient conservative snapshot space estimate")
+        tag = "ucm-" + run_id[:24]
+        before = self.op("snapshot-list", timeout=120)
+        self.op("snapshot-create", tag, timeout=7200)
+        after = self.op("snapshot-list", timeout=120)
+        ids = set(re.findall(r"\b\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\b", after)) - set(
+            re.findall(r"\b\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\b", before))
+        require(len(ids) == 1, "snapshot ID could not be uniquely verified")
+        sid = ids.pop()
+        require(any(sid in line and tag in line for line in after.splitlines()), "snapshot run tag not verified")
+        snap = store / sid
+        protected(snap, directory=True)
+        protected(snap / "info.json")
+        info = json.loads((snap / "info.json").read_text())
+        require(isinstance(info, dict) and bool(info), "invalid snapshot metadata")
+        for entry in ("localhost/etc", "localhost/var/lib/dpkg"):
+            protected(snap / entry, directory=True)
+        protected(snap / "localhost/var/lib/dpkg/status")
+        require((snap / "localhost/var/lib/dpkg/status").stat().st_size > 0, "snapshot dpkg state absent")
+        require(file_hash(snap / "localhost/var/lib/dpkg/status") == file_hash(Path("/var/lib/dpkg/status")),
+                "snapshot package database differs from current root")
+        return {"id": sid, "tag": tag, "device_uuid": device, "mode": "RSYNC", "root_path": str(snap / "localhost"),
+                "free_before_bytes": free, "root_used_bytes": root.used}
+
+    def verify_snapshot_exists(self, snapshot):
+        p = Path(snapshot["root_path"])
+        require(p.is_absolute() and p.name == "localhost" and p.parent.name == snapshot["id"], "snapshot path invalid")
+        protected(p, directory=True)
+        protected(p.parent / "info.json")
+        protected(p / "var/lib/dpkg/status")
+
+    def verify_snapshot_item(self, snapshot, operation):
+        if operation["kind"] == "autostart":
+            p = Path(snapshot["root_path"]) / operation["before"]["path"].lstrip("/")
+            protected(p)
+            require(file_hash(p) == operation["before"]["sha256"], "snapshot lacks original desktop entry")
+
+    def stop_units(self, states):
+        ordered = sorted(states, key=lambda n: (not n.endswith((".timer", ".socket")), n))
+        for n in ordered:
+            p = states[n]
+            if p["ActiveState"] == "active":
+                self.op("unit-change", "stop", n)
+            if p["UnitFileState"] == "enabled":
+                self.op("unit-change", "disable", n)
+
+    def restore_units(self, states):
+        for n, p in sorted(states.items()):
+            current = self.unit_states({*states})
+            require(n in current, "unit missing after restore")
+            actual = current[n]["UnitFileState"]
+            desired = p["UnitFileState"]
+            if actual == "masked" and desired != "masked":
+                self.op("unit-change", "unmask", n)
+            if desired == "masked" and actual != "masked":
+                self.op("unit-change", "mask", n)
+            elif desired == "enabled" and actual != "enabled":
+                self.op("unit-change", "enable", n)
+            elif desired == "disabled" and actual == "enabled":
+                self.op("unit-change", "disable", n)
+        for n, p in sorted(states.items(), key=lambda x: (x[0].endswith((".timer", ".socket")), x[0])):
+            current = self.unit_states(set(states))[n]
+            if current["ActiveState"] != p["ActiveState"]:
+                self.op("unit-change", "start" if p["ActiveState"] == "active" else "stop", n)
+        actual = self.unit_states(set(states))
+        require(all(actual[n][k] == p[k] for n, p in states.items()
+                    for k in ("ActiveState", "UnitFileState", "SubState") if k in p), "unit restoration not verified")
+
+    def stage_archive(self, operation, folder):
+        a = operation["before"]["artifact"]
+        src = CACHE / a["name"]
+        require(cache_meta(src) == {k: v for k, v in a.items() if k not in ("sha256", "architecture")},
+                "APT archive changed")
+        target = folder / (a["sha256"] + ".deb")
+        if not target.exists():
+            with src.open("rb") as source, target.open("xb") as out:
+                shutil.copyfileobj(source, out)
+                out.flush()
+                os.fsync(out.fileno())
+        protected(target)
+        require(file_hash(target) == a["sha256"], "staged archive SHA mismatch")
+
+    def check_step(self, operation, uid):
+        kind, before = operation["kind"], operation["before"]
+        if kind == "package":
+            require(self.package_state(before["name"], self.inventory(uid)) == before, "package simulation or original state changed")
+        elif kind == "unit":
+            require(self.unit_states(set(before)) == before, "unit state changed")
+        elif kind == "autostart":
+            require(self.autostart_state(Path(before["path"])) == before, "desktop entry changed")
+        elif kind == "apt_cache":
+            require(self.cache() == before, "cache contents changed")
+        else:
+            raise Refused("unsupported action")
+
+    def post_state(self, operation):
+        before = operation["before"]
+        if operation["kind"] == "package":
+            inv = self.inventory(0)
+            require(inv.packages is not None, "package state unavailable")
+            return {"installed": inv.packages.get(before["name"])}
+        if operation["kind"] == "unit":
+            return self.unit_states(set(before))
+        if operation["kind"] == "autostart":
+            p = Path(before["path"])
+            protected(p)
+            return {"sha256": file_hash(p)}
+        return None
+
+    def apply_step(self, operation, folder):
+        before = operation["before"]
+        if operation["kind"] == "package":
+            self.stop_units(before["units"])
+            previous = dict(self.inventory(0).packages)
+            self.op("package-remove", before["name"], timeout=600)
+            previous.pop(before["name"])
+            require(self.inventory(0).packages == previous, "package removal differed from exact simulation")
+        elif operation["kind"] == "unit":
+            self.stop_units(before)
+            now = self.unit_states(set(before))
+            require(all(p["ActiveState"] == "inactive" and p["UnitFileState"] != "enabled" for p in now.values()),
+                    "unit disable not verified")
+        elif operation["kind"] == "autostart":
+            self.replace_autostart(before)
+        elif operation["kind"] == "apt_cache":
+            # Delete only exact preflight regular .deb artifacts, while holding archive lock.
+            protected(CACHE / "lock")
+            with os.fdopen(os.open(CACHE / "lock", os.O_RDWR | os.O_NOFOLLOW), "rb+") as lock:
+                fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                require(self.cache() == before, "cache contents changed before lock")
+                fd = os.open(CACHE, os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    for a in before:
+                        require(cache_meta(CACHE / a["name"]) == a, "cache entry changed")
+                        os.unlink(a["name"], dir_fd=fd)
+                finally:
+                    os.close(fd)
+        else:
+            raise Refused("unsupported action")
+
+    def revert_step(self, operation, folder):
+        before = operation["before"]
+        if operation["revert_mode"] == "none_irrecoverable":
+            return "irrecoverable"
+        if operation["kind"] == "package":
+            a = before["artifact"]
+            archive = folder / (a["sha256"] + ".deb")
+            protected(archive)
+            require(file_hash(archive) == a["sha256"], "rollback artifact corrupt")
+            inventory = self.inventory(0)
+            require(inventory.packages is not None, "installed packages unavailable")
+            if before["name"] in inventory.packages:
+                require(inventory.packages[before["name"]][0] == before["version"], "package changed since run")
+            else:
+                self.op("package-restore", str(archive), timeout=600)
+            self.op("package-mark", "manual" if before["manual"] else "auto", before["name"])
+            self.op("daemon-reload")
+            require(self.inventory(0).packages.get(before["name"], (None,))[0] == before["version"],
+                    "original package version not restored")
+            self.restore_units(before["units"])
+            marks = set(self.op("package-manual" if before["manual"] else "package-auto").splitlines())
+            require(before["name"] in marks or before["name"].split(":")[0] in marks, "original mark not restored")
+        elif operation["kind"] == "unit":
+            self.restore_units(before)
+        elif operation["kind"] == "autostart":
+            # Original copied in root-only manifest, independently verified in snapshot at apply time.
+            self.replace_autostart(before, restore=True)
+        else:
+            raise Refused("no audited inverse")
+        return "restored"
+
+
+def validate_request(request):
+    require(type(request) is dict and set(request) == {"ids", "confirm", "irrecoverable", "evidence"},
+            "request must contain ids, confirm, irrecoverable, evidence")
+    for k in ("ids", "confirm"):
+        v = request[k]
+        require(type(v) is list and len(v) <= 76 and all(type(x) is str and re.fullmatch(r"[a-z0-9-]+", x) for x in v)
+                and len(set(v)) == len(v), "invalid or duplicated selection")
+    require(bool(request["ids"]) and set(request["confirm"]) <= set(request["ids"]), "invalid confirmation")
+    require(type(request["irrecoverable"]) is bool and type(request["evidence"]) is dict, "invalid evidence")
+    for k, v in request["evidence"].items():
+        # An explicit operator attestation is NOT machine proof. Never promotes to green alone.
+        require(k in request["ids"] and type(v) is str and 1 <= len(v) <= 500, "invalid evidence")
+    return {**request, "ids": sorted(request["ids"]), "confirm": sorted(request["confirm"])}
+
+
+def make_plan(request, uid, host):
+    request = validate_request(request)
+    catalog = planner.load_catalog()["items"]
+    byid = {i["id"]: i for i in catalog}
+    require(set(request["ids"]) <= byid.keys(), "ID outside catalogue allowlist")
+    inv = host.inventory(uid)
+    gpu = host.gpu()
+    operations, blocked = [], []
+    for key in request["ids"]:
+        item = byid[key]
+        observations = [inv.probe(p) for p in item["probes"]]
+        classified = planner.verify_item(item, inv, planner.classify(item, observations))
+        risk = classified["effective_risk"]
+        try:
+            require(not classified["locked"] and item["risk"] != "red", "red rule is locked")
+            require(item.get("action"), item.get("execution_limit", "no audited action"))
+            require(not gpu["pruning_blocked"], "NVIDIA blocked: " + gpu["reason"])
+            require(classified["state"] != "absent" and not any(p["partial"] for p in observations),
+                    "item absent or partially observed")
+            require(risk != "yellow" or key in request["confirm"], "yellow confirmation required")
+            action = item["action"]
+            original, revert, estimated = None, None, None
+            if action == "snap_inventory":
+                blocked.append({"id": key, "reason": item["execution_limit"],
+                                "evidence": host.snap_evidence(item, inv), "revert_mode": None})
+                continue
+            if action == "package":
+                require(bool(request["evidence"].get(key)), "explicit non-use evidence required")
+                if key == "kernel-excess":
+                    names = set(classified.get("candidates") or [])
+                    require(classified["condition_verified"], "previous successful boot not verified; preserve kernels")
+                else:
+                    names = {m["name"] for p in observations for m in p["matches"] if p["kind"] == "package"}
+                if key == "hunspell-pt-pt":
+                    require(inv.packages is not None and "hunspell-pt-br" in inv.packages, "pt-BR dictionary not verified")
+                require(len(names) == 1, "must resolve to one exact package")
+                name = names.pop()
+                for red in catalog:
+                    if red["risk"] == "red" or red.get("unverified_risk") == "red":
+                        require(not any(p["kind"] == "package" and planner.fnmatch.fnmatchcase(name.split(":")[0], p["pattern"])
+                                        for p in red["probes"]), "package overlaps red protection")
+                original = host.package_state(name, inv)
+                revert, estimated = "reinstall_pkg", original["size_bytes"]
+            elif action in ("unit", "reporting_units"):
+                require(bool(request["evidence"].get(key)), "explicit optional-service evidence required")
+                original = host.unit_states({p["pattern"] for p in item["probes"] if p["kind"] == "unit"})
+                for red in catalog:
+                    if red["risk"] == "red" or red.get("unverified_risk") == "red":
+                        require(not any(p["kind"] == "unit" and any(planner.fnmatch.fnmatchcase(n,p["pattern"]) for n in original)
+                                        for p in red["probes"]), "unit overlaps red protection")
+                require(original and any(p["ActiveState"] == "active" or p["UnitFileState"] == "enabled" for p in original.values()),
+                        "no enabled or active audited optional unit")
+                action, revert, estimated = "unit", "reenable_unit", 0
+            elif action == "autostart":
+                require(bool(request["evidence"].get(key)), "all-user non-use evidence required")
+                names = [m["name"] for p in observations for m in p["matches"]]
+                require(len(names) == 1 and Path(names[0]).parent == Path("/etc/xdg/autostart"),
+                        "user override or multiple desktop entries: no audited inverse")
+                original = host.autostart_state(Path(names[0]))
+                revert, estimated = "snapshot_restore", 0
+            elif action == "apt_cache":
+                require(request["irrecoverable"], "cache deletion requires explicit irrecoverable authorization")
+                original = host.cache()
+                require(original, "no verified APT downloads")
+                revert, estimated = "none_irrecoverable", sum(a["size"] for a in original)
+            else:
+                raise Refused("unknown action")
+            operations.append({"id": key, "kind": action, "risk": risk, "before": original,
+                               "confirmation": key in request["confirm"],
+                               "evidence": request["evidence"].get(key), "revert_mode": revert,
+                               "estimated_bytes": estimated})
+        except (Refused, OSError, subprocess.TimeoutExpired) as exc:
+            blocked.append({"id": key, "reason": str(exc), "revert_mode": None})
+    if any(o["kind"] == "apt_cache" for o in operations) and any(o["kind"] == "package" for o in operations):
+        blocked.append({"id": "apt-cache", "reason": "cache removal may destroy inverse archives; separate plans", "revert_mode": None})
+    # Never apply a partly accepted selection; dependencies/units must not overlap.
+    unit_names = [n for o in operations for n in (o["before"]["units"] if o["kind"] == "package" else
+                  o["before"] if o["kind"] == "unit" else {})]
+    if len(set(unit_names)) != len(unit_names):
+        blocked.append({"id": "batch", "reason": "overlapping units", "revert_mode": None})
+    snapshot_required = any(o["revert_mode"] != "none_irrecoverable" for o in operations)
+    snapshot = host.snapshot_status()
+    if snapshot_required and not (snapshot["available"] and snapshot["configured"]):
+        blocked.append({"id": "batch", "reason": "Timeshift unavailable or unconfigured; snapshot required", "revert_mode": None})
+    manifest = {"schema_version": 1, "mode": "selective_plan", "request": request, "uid": uid,
+                "catalog_hash": digest(catalog), "boot_id": host.boot(), "nvidia": gpu,
+                "package_inventory_hash": digest(inv.packages), "snap_inventory_hash": digest(inv.snaps),
+                "snapshot_required": snapshot_required, "snapshot_preflight": snapshot,
+                "operations": operations, "blocked": blocked, "executable": bool(operations) and not blocked}
+    return {"manifest": manifest, "hash": digest(manifest)}
+
+
+@contextlib.contextmanager
+def exclusive(lock=LOCK):
+    protected(lock.parent, directory=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        st = os.fstat(fd)
+        require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_gid == 0 and not st.st_mode & 0o022 and st.st_nlink == 1,
+                "unsafe shared lock")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("UCM maintenance or pruning already running") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def save_record(folder, record):
+    tmp = folder / ("record." + uuid.uuid4().hex + ".next")
+    with tmp.open("x", encoding="utf-8") as out:
+        json.dump(record, out, ensure_ascii=True, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(tmp, folder / "record.json")
+    fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def verify_plan(plan, uid, host):
+    require(type(plan) is dict and set(plan) == {"manifest", "hash"}, "invalid plan envelope")
+    m = plan["manifest"]
+    require(plan["hash"] == digest(m), "manifest hash mismatch")
+    require(m.get("uid") == uid, "plan belongs to a different caller")
+    fresh = make_plan(m["request"], uid, host)
+    require(fresh == plan, "plan no longer matches live state or was adulterated")
+    require(m["executable"], "plan blocked")
+    return m
+
+
+def execute_plan(plan, uid, host, folder, sealed=None):
+    m = verify_plan(plan, uid, host)
+    record = {"run_id": folder.name, "uid": uid, "plan": plan, "snapshot": None, "status": "preparing",
+              "steps": [], "created_at": int(time.time())}
+    if sealed is not None:
+        record["seal"] = sealed
+    save_record(folder, record)
+    try:
+        for op in m["operations"]:
+            if op["kind"] == "package":
+                host.stage_archive(op, folder)
+        if m["snapshot_required"]:
+            record["snapshot"] = host.create_snapshot(folder.name)
+            require(record["snapshot"] and record["snapshot"].get("id"), "no valid snapshot")
+            for op in m["operations"]:
+                host.verify_snapshot_item(record["snapshot"], op)
+            record["execution_manifest"] = {"plan_hash": plan["hash"], "snapshot_id": record["snapshot"]["id"],
+                                            "run_id": folder.name}
+            record["execution_hash"] = digest(record["execution_manifest"])
+            save_record(folder, record)
+        verify_plan(plan, uid, host)
+        for op in m["operations"]:
+            require(not host.gpu()["pruning_blocked"], "NVIDIA blocked before step")
+            host.check_step(op, uid)
+            step = {"id": op["id"], "state": "attempted", "revert_mode": op["revert_mode"]}
+            record["steps"].append(step)
+            save_record(folder, record)
+            host.apply_step(op, folder)
+            step["state"] = "complete"
+            step["post_state"] = host.post_state(op)
+            save_record(folder, record)
+        record["status"] = "complete"
+    except Exception as exc:
+        record["status"], record["error"] = "failed", str(exc)
+    save_record(folder, record)
+    return record
+
+
+def reverse_run(record, uid, host, folder):
+    require(record["uid"] == uid and record["status"] in ("complete", "failed", "rollback_failed", "rollback_in_progress", "preparing"),
+            "run not eligible for rollback")
+    require(not host.gpu()["pruning_blocked"], "NVIDIA blocked before rollback")
+    plan = record["plan"]
+    require(plan["hash"] == digest(plan["manifest"]), "stored manifest corrupt")
+    require(plan["manifest"]["uid"] == uid, "stored plan identity mismatch")
+    if plan["manifest"]["snapshot_required"] and record["steps"]:
+        em = record.get("execution_manifest")
+        require(em and record.get("execution_hash") == digest(em) and
+                em["snapshot_id"] == record["snapshot"]["id"] and em["plan_hash"] == plan["hash"],
+                "original verified snapshot manifest missing")
+        host.verify_snapshot_exists(record["snapshot"])
+    byid = {x["id"]: x for x in plan["manifest"]["operations"]}
+    record["status"] = "rollback_in_progress"
+    save_record(folder, record)
+    try:
+        for step in reversed(record["steps"]):
+            if step.get("rollback") in ("restored", "irrecoverable"):
+                continue
+            require(not host.gpu()["pruning_blocked"], "NVIDIA blocked before reverse step")
+            if step.get("state") == "complete" and step.get("rollback") != "attempted" and "post_state" in step:
+                require(host.post_state(byid[step["id"]]) == step["post_state"], "operation state changed since recorded run")
+            step["rollback"] = "attempted"
+            save_record(folder, record)
+            step["rollback"] = host.revert_step(byid[step["id"]], folder)
+            save_record(folder, record)
+        record["status"] = ("rollback_partial" if any(s.get("rollback") == "irrecoverable" for s in record["steps"])
+                            else "rolled_back")
+    except Exception as exc:
+        record["status"], record["rollback_error"] = "rollback_failed", str(exc)
+    save_record(folder, record)
+    return record
+
+
+def sanitized(record):
+    return {"run_id": record["run_id"], "status": record["status"], "created_at": record["created_at"],
+            "snapshot_id": (record.get("snapshot") or {}).get("id"),
+            "steps": [{k: v for k, v in s.items() if k in ("id", "state", "revert_mode", "rollback")} for s in record["steps"]]}
+
+
+def copy_to_user(uid, record):
+    # Drop all privileges before touching the caller's filesystem. Do not follow directory symlinks.
+    account = pwd.getpwuid(uid)
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.initgroups(account.pw_name, account.pw_gid)
+            os.setgid(account.pw_gid)
+            os.setuid(uid)
+            fd = os.open(account.pw_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                for name in (".local", "state", "ucm", "runs"):
+                    try:
+                        os.mkdir(name, 0o700, dir_fd=fd)
+                    except FileExistsError:
+                        pass
+                    nextfd = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    os.close(fd)
+                    fd = nextfd
+                tmp = record["run_id"] + "." + uuid.uuid4().hex + ".next"
+                out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                with os.fdopen(out, "wb") as f:
+                    f.write(canonical(sanitized(record)) + b"\n")
+                os.replace(tmp, record["run_id"] + ".json", src_dir_fd=fd, dst_dir_fd=fd)
+            finally:
+                os.close(fd)
+            os._exit(0)
+        except Exception:
+            os._exit(1)
+    return os.waitpid(pid, 0)[1] == 0
+
+
+def privileged(action):
+    validate_installation()
+    raw_uid = os.environ.get("PKEXEC_UID", "")
+    require(raw_uid.isdecimal() and int(raw_uid) > 0, "pkexec caller UID required")
+    uid = int(raw_uid)
+    pwd.getpwuid(uid)
+    os.environ.clear()
+    os.environ.update(ENV)
+    os.umask(0o077)
+    host = Host()
+    request = read_json(sys.stdin.buffer)
+    with exclusive():
+        if action == "seal":
+            verify_plan(request, uid, host)
+            private_history()
+            print(json.dumps(seal_plan(request, uid, host, signing_key(create=True))))
+            return 0
+        if action == "apply":
+            private_history()
+            plan = verify_seal(request, uid, signing_key())
+            verify_plan(plan, uid, host)
+            folder = RUNS / uuid.uuid4().hex
+            consume_seal(request, folder.name)
+            folder.mkdir(mode=0o700)
+            record = execute_plan(plan, uid, host, folder, sealed=request)
+        elif action == "rollback":
+            require(type(request) is dict and set(request) == {"run_id"} and
+                    type(request["run_id"]) is str and re.fullmatch(r"[a-f0-9]{32}", request["run_id"]), "invalid run ID")
+            private_history()
+            folder = RUNS / request["run_id"]
+            protected(folder, directory=True)
+            protected(folder / "record.json")
+            with (folder / "record.json").open("rb") as f:
+                record = read_json(f)
+            require(record["run_id"] == folder.name, "history identity mismatch")
+            require(verify_seal(record.get("seal"), uid, signing_key(), historical=True) == record["plan"],
+                    "stored plan authorization mismatch")
+            record = reverse_run(record, uid, host, folder)
+        else:
+            raise Refused("invalid privileged action")
+        public = sanitized(record)
+        public["user_copy_written"] = copy_to_user(uid, record)
+        print(json.dumps(public))
+        return 0 if record["status"] in ("complete", "rolled_back", "rollback_partial") else 1
+
+
+def main():
+    global planner
+    try:
+        planner = load_planner()
+        if sys.argv[1:] == ["plan"]:
+            require(os.getuid() != 0, "plan as normal user")
+            print(json.dumps(make_plan(read_json(sys.stdin.buffer), os.getuid(), Host()), ensure_ascii=False))
+            return 0
+        if len(sys.argv) == 2 and sys.argv[1] in ("seal", "apply", "rollback"):
+            return privileged(sys.argv[1])
+        raise Refused("unsupported mode")
+    except Exception as exc:
+        print(json.dumps({"error": str(exc), "execution_supported": False}))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+else:
+    planner = load_planner()

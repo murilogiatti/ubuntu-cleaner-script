@@ -3,6 +3,8 @@
   "items": [
     {
       "id": "ibus-cangjie",
+      "audit_verifier": "explicit_evidence",
+      "action": "package",
       "label": "IBus cangjie",
       "risk": "green",
       "operation": "remove-package",
@@ -13,6 +15,8 @@
     },
     {
       "id": "ibus-chewing",
+      "audit_verifier": "explicit_evidence",
+      "action": "package",
       "label": "IBus chewing",
       "risk": "green",
       "operation": "remove-package",
@@ -23,6 +27,8 @@
     },
     {
       "id": "ibus-pinyin",
+      "audit_verifier": "explicit_evidence",
+      "action": "package",
       "label": "IBus pinyin",
       "risk": "green",
       "operation": "remove-package",
@@ -33,6 +39,8 @@
     },
     {
       "id": "hunspell-pt-pt",
+      "audit_verifier": "explicit_evidence",
+      "action": "package",
       "label": "Hunspell Portuguese (Portugal)",
       "risk": "green",
       "operation": "remove-package",
@@ -43,6 +51,8 @@
     },
     {
       "id": "spice-vdagent",
+      "audit_verifier": "explicit_evidence",
+      "action": "package",
       "label": "SPICE guest agent",
       "risk": "green",
       "operation": "remove-package",
@@ -53,6 +63,9 @@
     },
     {
       "id": "orca-autostart",
+      "audit_verifier": "explicit_evidence",
+      "action": "autostart",
+      "execution_limit": "Only exact system desktop entry; refuse user overrides and require all-user non-use evidence.",
       "label": "Orca autostart",
       "risk": "green",
       "operation": "disable-autostart",
@@ -64,6 +77,9 @@
     },
     {
       "id": "geoclue-demo-autostart",
+      "audit_verifier": "explicit_evidence",
+      "action": "autostart",
+      "execution_limit": "Only exact system desktop entry; refuse user overrides and require all-user non-use evidence.",
       "label": "Geoclue Demo autostart",
       "risk": "green",
       "operation": "disable-autostart",
@@ -75,6 +91,8 @@
     },
     {
       "id": "motd-news",
+      "audit_verifier": "explicit_evidence",
+      "action": "unit",
       "label": "MOTD news",
       "risk": "green",
       "operation": "disable-service",
@@ -86,6 +104,8 @@
     },
     {
       "id": "ubuntu-report-insights",
+      "audit_verifier": "explicit_evidence",
+      "action": "reporting_units",
       "label": "Ubuntu Report / Insights",
       "risk": "green",
       "operation": "disable-optional",
@@ -99,6 +119,7 @@
     },
     {
       "id": "apt-cache",
+      "action": "apt_cache",
       "label": "APT download cache",
       "risk": "green",
       "operation": "clean-cache",
@@ -110,6 +131,9 @@
     },
     {
       "id": "snap-excess",
+      "audit_verifier": "snap_reserve",
+      "action": "snap_inventory",
+      "execution_limit": "No supported exact offline inverse for revision removal; inventory and reserve simulation only.",
       "label": "Excess Snap revisions",
       "risk": "green",
       "operation": "remove-revision",
@@ -121,6 +145,8 @@
     },
     {
       "id": "kernel-excess",
+      "audit_verifier": "kernel_reserve",
+      "action": "package",
       "label": "Excess kernels",
       "risk": "green",
       "operation": "remove-package",
@@ -133,6 +159,7 @@
     },
     {
       "id": "journal",
+      "execution_limit": "No narrowly verified disposable-file action in this release.",
       "label": "Old journal",
       "risk": "yellow",
       "operation": "clean-cache",
@@ -144,6 +171,7 @@
     },
     {
       "id": "steam-cache",
+      "execution_limit": "No narrowly verified disposable-file action in this release.",
       "label": "Steam caches",
       "risk": "yellow",
       "operation": "clean-cache",
@@ -155,6 +183,7 @@
     },
     {
       "id": "dev-cache",
+      "execution_limit": "No narrowly verified disposable-file action in this release.",
       "label": "Development caches",
       "risk": "yellow",
       "operation": "clean-cache",
@@ -167,6 +196,7 @@
     },
     {
       "id": "flux-cache",
+      "execution_limit": "No narrowly verified disposable-file action in this release.",
       "label": "FLUX caches",
       "risk": "yellow",
       "operation": "clean-cache",
@@ -178,6 +208,7 @@
     },
     {
       "id": "user-cache",
+      "execution_limit": "No narrowly verified disposable-file action in this release.",
       "label": "User cache",
       "risk": "yellow",
       "operation": "clean-cache",
@@ -188,6 +219,7 @@
     },
     {
       "id": "cloud-init",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Cloud-init",
       "risk": "yellow",
       "operation": "review",
@@ -199,6 +231,7 @@
     },
     {
       "id": "sssd",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "SSSD",
       "risk": "yellow",
       "operation": "review",
@@ -210,6 +243,7 @@
     },
     {
       "id": "sysstat",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Sysstat",
       "risk": "yellow",
       "operation": "review",
@@ -222,6 +256,7 @@
     },
     {
       "id": "kdump-tools",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Kdump tools",
       "risk": "yellow",
       "operation": "review",
@@ -233,6 +268,7 @@
     },
     {
       "id": "modemmanager",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "ModemManager",
       "risk": "yellow",
       "operation": "review",
@@ -244,6 +280,7 @@
     },
     {
       "id": "speech-dispatcher",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Speech Dispatcher",
       "risk": "yellow",
       "operation": "review",
@@ -255,6 +292,7 @@
     },
     {
       "id": "ibus-m17n",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "IBus m17n",
       "risk": "yellow",
       "operation": "review",
@@ -265,6 +303,7 @@
     },
     {
       "id": "bluetooth-service",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Bluetooth service",
       "risk": "yellow",
       "operation": "review",
@@ -275,6 +314,7 @@
     },
     {
       "id": "syncthing",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Syncthing",
       "risk": "yellow",
       "operation": "review",
@@ -288,6 +328,7 @@
     },
     {
       "id": "openssh-server",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "OpenSSH Server",
       "risk": "yellow",
       "operation": "review",
@@ -300,6 +341,7 @@
     },
     {
       "id": "mosh",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Mosh",
       "risk": "yellow",
       "operation": "review",
@@ -310,6 +352,7 @@
     },
     {
       "id": "openvpn",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "OpenVPN",
       "risk": "yellow",
       "operation": "review",
@@ -321,6 +364,7 @@
     },
     {
       "id": "avahi",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Avahi",
       "risk": "yellow",
       "operation": "review",
@@ -332,6 +376,7 @@
     },
     {
       "id": "gnome-remote-desktop",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "GNOME Remote Desktop",
       "risk": "yellow",
       "operation": "review",
@@ -343,6 +388,7 @@
     },
     {
       "id": "localsearch-3",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "LocalSearch 3",
       "risk": "yellow",
       "operation": "review",
@@ -354,6 +400,7 @@
     },
     {
       "id": "printer-driver-escpr",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Epson ESC/P-R driver",
       "risk": "yellow",
       "operation": "review",
@@ -364,6 +411,7 @@
     },
     {
       "id": "ding",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Desktop Icons NG",
       "risk": "yellow",
       "operation": "review",
@@ -375,6 +423,7 @@
     },
     {
       "id": "tiling-assistant",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Tiling Assistant",
       "risk": "yellow",
       "operation": "review",
@@ -387,6 +436,7 @@
     },
     {
       "id": "apport",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Apport",
       "risk": "yellow",
       "operation": "review",
@@ -398,6 +448,7 @@
     },
     {
       "id": "whoopsie",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Whoopsie",
       "risk": "yellow",
       "operation": "review",
@@ -409,6 +460,7 @@
     },
     {
       "id": "nvidia-container-toolkit",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "NVIDIA Container Toolkit",
       "risk": "yellow",
       "operation": "review",
@@ -419,6 +471,8 @@
     },
     {
       "id": "snap-brave",
+      "action": "snap_inventory",
+      "execution_limit": "No supported exact offline inverse for removal; inventory and revision evidence only.",
       "label": "Brave (Snap)",
       "risk": "yellow",
       "operation": "remove-snap",
@@ -429,6 +483,8 @@
     },
     {
       "id": "snap-czkawka",
+      "action": "snap_inventory",
+      "execution_limit": "No supported exact offline inverse for removal; inventory and revision evidence only.",
       "label": "Czkawka (Snap)",
       "risk": "yellow",
       "operation": "remove-snap",
@@ -439,6 +495,8 @@
     },
     {
       "id": "snap-gopeed",
+      "action": "snap_inventory",
+      "execution_limit": "No supported exact offline inverse for removal; inventory and revision evidence only.",
       "label": "Gopeed (Snap)",
       "risk": "yellow",
       "operation": "remove-snap",
@@ -449,6 +507,8 @@
     },
     {
       "id": "snap-onlyoffice-desktopeditors",
+      "action": "snap_inventory",
+      "execution_limit": "No supported exact offline inverse for removal; inventory and revision evidence only.",
       "label": "OnlyOffice (Snap)",
       "risk": "yellow",
       "operation": "remove-snap",
@@ -459,6 +519,8 @@
     },
     {
       "id": "snap-powershell",
+      "action": "snap_inventory",
+      "execution_limit": "No supported exact offline inverse for removal; inventory and revision evidence only.",
       "label": "PowerShell (Snap)",
       "risk": "yellow",
       "operation": "remove-snap",
@@ -469,6 +531,7 @@
     },
     {
       "id": "lm-studio",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "LM Studio",
       "risk": "yellow",
       "operation": "review",
@@ -482,6 +545,7 @@
     },
     {
       "id": "antigravity",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Antigravity",
       "risk": "yellow",
       "operation": "review",
@@ -493,6 +557,7 @@
     },
     {
       "id": "chatgpt",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "ChatGPT",
       "risk": "yellow",
       "operation": "review",
@@ -506,6 +571,7 @@
     },
     {
       "id": "hydralauncher",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "HydraLauncher",
       "risk": "yellow",
       "operation": "review",
@@ -519,6 +585,7 @@
     },
     {
       "id": "openrgb",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "OpenRGB",
       "risk": "yellow",
       "operation": "review",
@@ -530,6 +597,7 @@
     },
     {
       "id": "qbittorrent",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "qBittorrent",
       "risk": "yellow",
       "operation": "review",
@@ -541,6 +609,7 @@
     },
     {
       "id": "vlc",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "VLC",
       "risk": "yellow",
       "operation": "review",
@@ -553,6 +622,7 @@
     },
     {
       "id": "openjdk-17",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "OpenJDK 17",
       "risk": "yellow",
       "operation": "review",
@@ -563,6 +633,7 @@
     },
     {
       "id": "openjdk-21",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "OpenJDK 21",
       "risk": "yellow",
       "operation": "review",
@@ -573,6 +644,7 @@
     },
     {
       "id": "npm",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "npm",
       "risk": "yellow",
       "operation": "review",
@@ -584,6 +656,7 @@
     },
     {
       "id": "podman",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Podman",
       "risk": "yellow",
       "operation": "review",
@@ -595,6 +668,7 @@
     },
     {
       "id": "nala",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Nala",
       "risk": "yellow",
       "operation": "review",
@@ -606,6 +680,7 @@
     },
     {
       "id": "tesseract",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Tesseract",
       "risk": "yellow",
       "operation": "review",
@@ -617,6 +692,7 @@
     },
     {
       "id": "ubuntu-pro-detached",
+      "execution_limit": "Review only; confirmation does not grant an executable action.",
       "label": "Livepatch / Ubuntu Advantage (detached only)",
       "risk": "yellow",
       "operation": "review",
