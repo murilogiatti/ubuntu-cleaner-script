@@ -4,8 +4,8 @@
 <policyconfig>
   <vendor>Ubuntu Cleaner &amp; Maintainer</vendor>
   <action id="org.giatti.ucm.prune">
-    <description>Authorize, apply or reverse an explicitly selected UCM pruning plan</description>
-    <message>Administrator authentication is required for selective UCM pruning</message>
+    <description>Authorize UCM maintenance or an explicitly selected pruning plan</description>
+    <message>Administrator authentication is required for UCM maintenance or pruning</message>
     <defaults>
       <allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active>
     </defaults>

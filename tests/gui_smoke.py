@@ -1,4 +1,4 @@
-"""Render the actual four GTK pages with synthetic fixtures, never invoke pkexec."""
+"""Render the actual five GTK pages with synthetic fixtures, never invoke pkexec."""
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "gui"))
 from gui_controller_test import Controller, MockBackend, CATALOG, fixture_audit, fixture_record
 from app import Adw, Gio, GLib, Gtk, Window, Application, localized
+from maintenance import MaintenanceController
+from maintenance_test import MockMaintenance
 
 backend = MockBackend()
 backend.installed = False
@@ -29,7 +31,16 @@ expected_dark = os.environ.get("UCM_EXPECT_DARK")
 screens = Path(sys.argv[1]) if len(sys.argv) == 2 else None
 if screens:
     screens.mkdir(parents=True, exist_ok=True)
-pages = iter(("health", "select", "plan", "history"))
+maintenance_backend = MockMaintenance()
+fixture_last = {"type": "result", "exit_code": 0, "finished_at": 1798560000,
+                "categories": ["diagnostics"], "report": "# DEMO: relatório fictício",
+                "report_path": "/var/lib/ucm/maintenance/demo/report.md"}
+maintenance = MaintenanceController(maintenance_backend, reader=lambda: fixture_last, writer=lambda _: None)
+maintenance.refresh_status()
+maintenance.select("apt", True)
+maintenance.select("user", True)
+maintenance.preview(lambda _: None)
+pages = iter(("health", "select", "plan", "history", "maintenance"))
 window = None
 failure = []
 
@@ -47,8 +58,10 @@ def activate(application):
             assert style.get_dark() == (expected_dark == "1"), "System preference was not followed"
         print(f"PASS: application theme DEFAULT; dark={style.get_dark()}; "
               f"system preference supported={style.get_system_supports_color_schemes()}", flush=True)
-        window = Window(application, controller, lambda: [fixture_record()], autoload=False)
-        window.set_title("UCM 2.0 — DEMO / dados fictícios")
+        window = Window(application, controller, lambda: [fixture_record()], autoload=False, maintenance_controller=maintenance)
+        window.set_title("UCM 2.1 — DEMO / dados fictícios")
+        if screens:
+            window.set_default_size(1060, 920)
         window.report("DEMONSTRAÇÃO · dados fictícios / synthetic fixtures")
         window.present()
         GLib.timeout_add(500, next_page)
@@ -90,6 +103,25 @@ def next_page():
                 controller.simulate()
                 window.render_plan()
                 print("PASS: GTK yellow toggle invalidates plan; red is disabled", flush=True)
+            if page == "maintenance":
+                assert maintenance.preview_result["exit_code"] == 0
+                assert not maintenance.can_execute
+                assert maintenance.system_status["timer"]["ActiveState"] == "active"
+                assert "dry-run" in maintenance.transcript
+                def descend(w):
+                    yield w
+                    child = w.get_first_child()
+                    while child:
+                        yield from descend(child)
+                        child = child.get_next_sibling()
+                checks = [w for w in descend(window.pages[page]) if isinstance(w, Gtk.CheckButton)]
+                gpu = next(w for w in checks if w.get_label() == window.maintenance_names["gpu"])
+                gpu.set_active(True)
+                assert maintenance.preview_request is None and "gpu" in maintenance.categories
+                gpu.set_active(False)
+                maintenance.preview(lambda _: None)
+                window.render_maintenance()
+                print("PASS: maintenance GUI preview fixture; source execution disabled; category change invalidates preview", flush=True)
             if screens:
                 subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab",
                                 "-draw_mouse", "0", "-video_size", f"{window.get_width()}x{window.get_height()}", "-i",
@@ -109,4 +141,5 @@ app.run([])
 if failure:
     sys.exit(failure[0])
 assert not any(call[0] in {"seal", "apply", "rollback"} for call in backend.calls)
+assert not any(call[0] == "execute" for call in maintenance_backend.calls)
 print("PASS: no privileged action in GTK smoke", flush=True)

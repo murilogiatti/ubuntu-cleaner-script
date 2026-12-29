@@ -85,3 +85,8 @@ check() {
 }
 
 @test "1.11 reverse refuses state changed since recorded execution" { check test_reverse_changed_state; }
+
+@test "2.1 source-tree helper refuses conventional maintenance" {
+    run bash "$ROOT/prune/helper.sh" maintenance
+    [ "$status" -eq 77 ]
+}

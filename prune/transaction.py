@@ -838,8 +838,16 @@ def privileged(action):
     os.environ.clear()
     os.environ.update(ENV)
     os.umask(0o077)
-    host = Host()
     request = read_json(sys.stdin.buffer)
+    if action == "maintenance":
+        # Separate conventional CLI delegation; CLI owns its shared flock.
+        bridge_path = INSTALLED / "lib/maintenance_bridge.py"
+        protected(bridge_path)
+        spec = importlib.util.spec_from_file_location("ucm_maintenance_bridge", bridge_path)
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        return bridge.execute_installed(request, uid, protected)
+    host = Host()
     with exclusive():
         if action == "seal":
             verify_plan(request, uid, host)
@@ -883,7 +891,7 @@ def main():
             require(os.getuid() != 0, "plan as normal user")
             print(json.dumps(make_plan(read_json(sys.stdin.buffer), os.getuid(), Host()), ensure_ascii=False))
             return 0
-        if len(sys.argv) == 2 and sys.argv[1] in ("seal", "apply", "rollback"):
+        if len(sys.argv) == 2 and sys.argv[1] in ("seal", "apply", "rollback", "maintenance"):
             return privileged(sys.argv[1])
         raise Refused("unsupported mode")
     except Exception as exc:

@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from controller import Controller, read_history, rollback_available
+from maintenance import MaintenanceController, CATEGORIES, USER_CHILDREN, MAX_TRANSCRIPT
 
 PT = (os.environ.get("LANGUAGE") or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG", "")).lower().startswith("pt")
 
@@ -265,21 +266,23 @@ def risk_name(risk):
 
 
 class Window(Adw.ApplicationWindow):
-    def __init__(self, application, controller=None, history_reader=read_history, autoload=True):
+    def __init__(self, application, controller=None, history_reader=read_history, autoload=True, maintenance_controller=None):
         super().__init__(application=application, title="Ubuntu Cleaner & Maintainer", default_width=1060, default_height=760)
         self.ctrl = controller or Controller()
         self.history_reader = history_reader
+        self.maint = maintenance_controller or MaintenanceController(language="pt_BR" if PT else "en")
         self.busy = False
         self.latest_result = None
         self.connect("close-request", lambda *_: self.busy)
         outer = box(spacing=0)
         header = Adw.HeaderBar()
-        header.set_title_widget(Adw.WindowTitle(title="Ubuntu Cleaner & Maintainer", subtitle="2.0 · " + tr("Selective pruning", "Poda seletiva")))
+        header.set_title_widget(Adw.WindowTitle(title="Ubuntu Cleaner & Maintainer", subtitle="2.1 · " + tr("Maintenance & selective pruning", "Manutenção e poda seletiva")))
         outer.append(header)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
         self.pages = {}
         for name, title in (("health", tr("Health", "Saúde")), ("select", tr("Selection", "Seleção")),
-                            ("plan", tr("Simulation", "Simulação")), ("history", tr("History", "Histórico"))):
+                            ("plan", tr("Simulation", "Simulação")), ("history", tr("History", "Histórico")),
+                            ("maintenance", tr("Maintenance", "Manutenção"))):
             contents = box(spacing=12)
             for side in ("top", "bottom", "start", "end"):
                 getattr(contents, "set_margin_" + side)(22)
@@ -300,6 +303,7 @@ class Window(Adw.ApplicationWindow):
         outer.append(self.stack)
         outer.append(self.status)
         self.set_content(outer)
+        self.stack.connect("notify::visible-child-name", self.maintenance_page_opened)
         self.render_all()
         if autoload:
             GLib.idle_add(self.refresh)
@@ -359,6 +363,169 @@ class Window(Adw.ApplicationWindow):
         self.render_selection()
         self.render_plan()
         self.render_history()
+        self.render_maintenance()
+
+    def maintenance_page_opened(self, *_):
+        if self.stack.get_visible_child_name() == "maintenance" and self.maint.system_status is None and not self.busy:
+            self.refresh_maintenance()
+
+    def refresh_maintenance(self, *_):
+        self.work(self.maint.refresh_status, lambda _: self.render_maintenance())
+
+    def render_maintenance(self):
+        p = self.clear("maintenance", tr("Conventional maintenance", "Manutenção convencional"),
+                       tr("Choose existing CLI stages, preview, then explicitly authorize. Separate from selective pruning.",
+                          "Escolha as etapas do CLI, simule e autorize expressamente. Separado da poda seletiva."))
+        c, b = card()
+        status_header = box(False)
+        title = label(tr("Weekly timer & last known run", "Timer semanal e última execução conhecida"), "title-2")
+        title.set_hexpand(True)
+        status_header.append(title)
+        status_header.append(button(tr("Refresh status", "Atualizar estado"), self.refresh_maintenance))
+        b.append(status_header)
+        status = self.maint.system_status or {}
+        timer = status.get("timer") or {}
+        service = status.get("service") or {}
+        if timer.get("LoadState") == "loaded":
+            b.append(label(tr("Timer: ", "Timer: ") + f"{timer.get('ActiveState') or '?'} · {timer.get('UnitFileState') or '?'}"))
+            b.append(label(tr("Next / last trigger: ", "Próximo / último disparo: ") + f"{timer.get('NextElapseUSecRealtime') or '—'} / {timer.get('LastTriggerUSec') or '—'}"))
+            if service.get("ExecMainExitTimestamp") and service["ExecMainExitTimestamp"] not in {"n/a", "—"}:
+                b.append(label(tr("Last systemd service result: ", "Último resultado do serviço systemd: ") + f"{service.get('Result') or '—'} · {service['ExecMainExitTimestamp']}"))
+            else:
+                b.append(label(tr("Last service execution unknown (no exit timestamp).", "Última execução do serviço indeterminada (sem data de término).")))
+        elif status.get("cron_present"):
+            b.append(label(tr("Cron fallback present; last run time is unavailable.", "Cron alternativo presente; data da última execução indisponível.")))
+        else:
+            b.append(label(tr("Timer state unknown or not installed.", "Timer indeterminado ou não instalado.")))
+        if self.maint.last:
+            last = self.maint.last
+            try:
+                when = datetime.datetime.fromtimestamp(last["finished_at"]).astimezone().strftime("%Y-%m-%d %H:%M")
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                when = "—"
+            b.append(label(tr("Last GUI run (local copy): ", "Última execução pela GUI (cópia local): ") + f"{when} · " + tr("exit ", "saída ") + str(last.get("exit_code", "?"))))
+        else:
+            b.append(label(tr("No recorded GUI run. Direct CLI/cron history is not inferred.", "Nenhuma execução pela GUI registrada. Histórico CLI/cron não é inferido."), "dim-label"))
+        p.append(c)
+        c, b = card()
+        b.append(label(tr("Choose stages", "Escolher etapas"), "title-2"))
+        names = {
+            "apt": tr("APT: update, upgrade, autoremove, cache", "APT: índices, upgrade, autoremove, cache"),
+            "snap": tr("Snap: refresh and old revisions", "Snap: atualizar e revisões antigas"),
+            "flatpak": tr("Flatpak: system (+ selected user)", "Flatpak: sistema (+ usuário escolhido)"),
+            "logs": tr("Journal, old crash reports", "Journal e relatórios de falha antigos"),
+            "user": tr("Current user: browsers + thumbnails", "Usuário atual: navegadores + miniaturas"),
+            "dev": tr("Development and Steam caches", "Caches de desenvolvimento e Steam"),
+            "gpu": tr("GPU shader caches", "Caches de shaders GPU"),
+            "trash": tr("Trash older than 7 days", "Lixeira com mais de 7 dias"),
+            "diagnostics": tr("Read-only system diagnostics", "Diagnóstico do sistema somente leitura"),
+        }
+        self.maintenance_names = names
+        grid = Gtk.Grid(column_spacing=12, row_spacing=3, column_homogeneous=True)
+        checks = {}
+        updating = False
+        def changed(widget, key):
+            nonlocal updating
+            if updating:
+                return
+            self.maint.select(key, widget.get_active())
+            updating = True
+            for k, check in checks.items():
+                check.set_active(k in self.maint.categories)
+            updating = False
+            preview_button.set_sensitive(bool(self.maint.categories))
+            execute_button.set_sensitive(self.maint.can_execute)
+            self.maint_state.set_text(tr("Selection changed; run a new preview.", "Seleção alterada; faça uma nova prévia."))
+        for i, key in enumerate(CATEGORIES):
+            check = Gtk.CheckButton(label=names[key], active=key in self.maint.categories)
+            check.connect("toggled", changed, key)
+            checks[key] = check
+            grid.attach(check, i % 3, i // 3, 1, 1)
+        b.append(grid)
+        b.append(label(tr("Only standard CLI stages. User scope is your session; optional high-impact flags remain CLI-only.",
+                          "Somente etapas padrão do CLI. Escopo do usuário é sua sessão; opções de alto impacto permanecem no CLI."), "dim-label"))
+        p.append(c)
+        controls = box(False)
+        preview_button = button(tr("Preview (dry-run)", "Prévia (dry-run)"), lambda *_: self.run_maintenance_preview(), "suggested-action")
+        preview_button.set_sensitive(bool(self.maint.categories))
+        execute_button = button(tr("Execute now", "Executar agora"), lambda *_: self.confirm_maintenance(), "destructive-action")
+        execute_button.set_sensitive(self.maint.can_execute)
+        preview_button.set_hexpand(True)
+        execute_button.set_hexpand(True)
+        controls.append(preview_button)
+        controls.append(execute_button)
+        p.append(controls)
+        if self.maint.latest_result:
+            state = tr("Execution exit: ", "Resultado (código de saída): ") + str(self.maint.latest_result.get("exit_code"))
+        elif self.maint.preview_result is not None:
+            state = tr("Preview exit: ", "Prévia (código de saída): ") + str(self.maint.preview_result.get("exit_code"))
+        else:
+            state = tr("Preview required before execution.", "Prévia obrigatória antes da execução.")
+        self.maint_state = label(state, "heading")
+        p.append(self.maint_state)
+        if not self.maint.backend.installed:
+            p.append(label(tr("Development checkout: real execution is disabled.", "Cópia de desenvolvimento: execução real desativada."), "dim-label"))
+        p.append(label(tr("Live log / preview output", "Log ao vivo / saída da prévia"), "heading"))
+        self.maint_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                                      wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=8, left_margin=8,
+                                      right_margin=8, bottom_margin=8)
+        self.maint_view.update_property([Gtk.AccessibleProperty.LABEL], [tr("Maintenance output", "Saída da manutenção")])
+        self.maint_buffer = self.maint_view.get_buffer()
+        self.maint_buffer.set_text(self.maint.transcript)
+        scroll = Gtk.ScrolledWindow(min_content_height=110, max_content_height=240)
+        scroll.set_child(self.maint_view)
+        p.append(scroll)
+        latest = self.maint.latest_result or self.maint.last
+        if latest and isinstance(latest.get("report"), str) and latest["report"]:
+            p.append(button(tr("View final report", "Ver relatório final"),
+                            lambda *_: self.maint_buffer.set_text(latest["report"])))
+        if latest and latest.get("report_path"):
+            p.append(label(tr("Protected full report: ", "Relatório completo protegido: ") + str(latest["report_path"]), "dim-label"))
+        if latest and latest.get("report_truncated"):
+            p.append(label(tr("Displayed report is truncated; full report is protected.", "O relatório exibido está truncado; o completo está protegido."), "warning"))
+        p.append(label(tr("No safe interruption during package operations. Cancel before confirming; keep the window open during a run.",
+                          "Não há interrupção segura durante operações de pacotes. Cancele antes de confirmar; mantenha a janela aberta durante a execução."), "dim-label"))
+
+    def maintenance_line(self, line):
+        def append():
+            b = self.maint_buffer
+            b.insert(b.get_end_iter(), str(line))
+            if b.get_char_count() > MAX_TRANSCRIPT:
+                b.delete(b.get_start_iter(), b.get_iter_at_offset(b.get_char_count() - MAX_TRANSCRIPT))
+            self.maint_view.scroll_to_iter(b.get_end_iter(), 0.0, False, 0.0, 1.0)
+            return False
+        GLib.idle_add(append)
+
+    def run_maintenance_preview(self):
+        self.maint_buffer.set_text("")
+        self.maint_state.set_text(tr("Preview running…", "Simulação em andamento…"))
+        self.work(lambda: self.maint.preview(self.maintenance_line), lambda _: self.render_maintenance())
+
+    def confirm_maintenance(self):
+        if self.busy or not self.maint.can_execute:
+            return
+        selected = "\n".join("• " + self.maintenance_names[k] for k in CATEGORIES if k in self.maint.categories)
+        dialog = Adw.MessageDialog(transient_for=self,
+            heading=tr("Run conventional maintenance?", "Executar manutenção convencional?"),
+            body=tr("The selected standard CLI stages may update/remove packages and delete caches. This is not a selective pruning plan, snapshot or reversible operation. Administrator authentication is required. Running package operations cannot be safely cancelled.",
+                    "As etapas padrão escolhidas podem atualizar/remover pacotes e apagar caches. Não é um plano de poda seletiva, snapshot nem operação reversível. É necessária autenticação administrativa. Operações de pacotes em andamento não podem ser canceladas com segurança.") + "\n\n" + selected)
+        dialog.add_response("cancel", tr("Cancel", "Cancelar"))
+        dialog.add_response("run", tr("Authorize and execute", "Autorizar e executar"))
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.set_response_appearance("run", Adw.ResponseAppearance.DESTRUCTIVE)
+        def response(_, choice):
+            if choice != "run":
+                return
+            self.ctrl.reset_audit()
+            self.maint_buffer.set_text("")
+            self.maint_state.set_text(tr("Maintenance running…", "Manutenção em andamento…"))
+            def done(_):
+                self.render_all()
+                self.stack.set_visible_child_name("maintenance")
+            self.work(lambda: self.maint.execute(self.maintenance_line), done)
+        dialog.connect("response", response)
+        dialog.present()
 
     def render_health(self):
         p = self.clear("health", tr("System health", "Saúde do sistema"),

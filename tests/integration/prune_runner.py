@@ -330,6 +330,30 @@ def main():
         assert "seal" not in user and "plan" not in user and stat.S_IMODE(user_path.stat().st_mode) == 0o600
         print("5. PASS: root history HMAC/digest/receipt and ownership/modes, sanitized user copy")
         print("6. LIMITS: no interactive pkexec, NVIDIA GPU, real Timeshift, complete systemd lifecycle or full reversible batch. Expired/prior-use tokens are controlled root test fixtures. Existing mocked Bats cover these failure paths.")
+        # 2.1: installed conventional maintenance bridge, diagnostics-only.
+        # This does not update packages, clean caches or run any destructive stage.
+        bridge_path = INSTALLED / "lib/maintenance_bridge.py"
+        assert bridge_path.is_file()
+        preview_req = {"categories": ["diagnostics"], "language": "en", "confirmed": False}
+        preview_events = [json.loads(line) for line in command(
+            ["/usr/bin/python3", "-I", "-B", bridge_path, "preview"], json.dumps(preview_req)).splitlines()]
+        assert preview_events[-1]["type"] == "result" and preview_events[-1]["exit_code"] == 0
+        assert any("System Health Diagnostics" in e.get("text", "") for e in preview_events if e.get("type") == "line")
+        guard_request = [preview_req, {"categories": ["apt;id"], "language": "en", "confirmed": True}]
+        for invalid in guard_request:
+            denied = helper("maintenance", invalid, expected=1)
+            assert "error" in denied
+        before_diagnostics = package_fingerprint()
+        maintenance_events = [json.loads(line) for line in command(
+            ["sudo", "-n", "env", f"PKEXEC_UID={os.getuid()}", HELPER, "maintenance"],
+            json.dumps(dict(preview_req, confirmed=True))).splitlines()]
+        result = maintenance_events[-1]
+        assert result["type"] == "result" and result["exit_code"] == 0 and result["categories"] == ["diagnostics"]
+        assert "System Health Diagnostics" in result["report"]
+        assert result["report_path"].startswith("/var/lib/ucm/maintenance/")
+        assert command(["sudo", "-n", "stat", "-c", "%u:%g:%a", Path(result["report_path"]).parent]).strip() == "0:0:700"
+        assert package_fingerprint() == before_diagnostics
+        print("7. PASS: installed conventional preview and authenticated diagnostics-only run; invalid requests refused; private report, package state unchanged")
         print("HOSTED VM ACCEPTANCE PASSED")
 
 
