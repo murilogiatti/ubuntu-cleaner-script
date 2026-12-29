@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "gui"))
 from gui_controller_test import Controller, MockBackend, CATALOG, fixture_audit, fixture_record
-from app import Adw, Gio, GLib, Gtk, Window, localized
+from app import Adw, Gio, GLib, Gtk, Window, Application, localized
 
 backend = MockBackend()
 backend.installed = False
@@ -15,7 +15,17 @@ controller = Controller(backend, CATALOG)
 controller.accept_audit(fixture_audit())
 controller.cache_consent(True)
 controller.simulate()
-app = Adw.Application(application_id="org.giatti.UCM.Smoke", flags=Gio.ApplicationFlags.NON_UNIQUE)
+class SmokeApplication(Application):
+    # Reuse the production application and startup. Only replace activation to
+    # inject the fixture window instead of accessing a real system.
+    def do_activate(self):
+        activate(self)
+
+
+app = SmokeApplication()
+app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+expected_dark = os.environ.get("UCM_EXPECT_DARK")
+
 screens = Path(sys.argv[1]) if len(sys.argv) == 2 else None
 if screens:
     screens.mkdir(parents=True, exist_ok=True)
@@ -26,13 +36,25 @@ failure = []
 
 def activate(application):
     global window
-    if os.getenv("UCM_SMOKE_DARK") == "1":
-        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
-    window = Window(application, controller, lambda: [fixture_record()], autoload=False)
-    window.set_title("UCM 2.0 — DEMO / dados fictícios")
-    window.report("DEMONSTRAÇÃO · dados fictícios / synthetic fixtures")
-    window.present()
-    GLib.timeout_add(500, next_page)
+    try:
+        # The test environment simulates the *system preference* through
+        # libadwaita's debug setting; never force the app's own color scheme.
+        style = Adw.StyleManager.get_default()
+        assert style.get_color_scheme() == Adw.ColorScheme.DEFAULT, "App overrides its system-following default"
+        if expected_dark is not None:
+            assert expected_dark in {"0", "1"}
+            assert style.get_system_supports_color_schemes(), "No simulated system preference"
+            assert style.get_dark() == (expected_dark == "1"), "System preference was not followed"
+        print(f"PASS: application theme DEFAULT; dark={style.get_dark()}; "
+              f"system preference supported={style.get_system_supports_color_schemes()}", flush=True)
+        window = Window(application, controller, lambda: [fixture_record()], autoload=False)
+        window.set_title("UCM 2.0 — DEMO / dados fictícios")
+        window.report("DEMONSTRAÇÃO · dados fictícios / synthetic fixtures")
+        window.present()
+        GLib.timeout_add(500, next_page)
+    except Exception as exc:
+        failure.append(str(exc) or type(exc).__name__)
+        application.quit()
 
 
 def next_page():
@@ -43,6 +65,9 @@ def next_page():
     window.stack.set_visible_child_name(page)
     def check():
         try:
+            style = Adw.StyleManager.get_default()
+            assert style.get_color_scheme() == Adw.ColorScheme.DEFAULT
+            assert expected_dark is None or style.get_dark() == (expected_dark == "1")
             assert window.stack.get_visible_child_name() == page
             assert window.pages[page].get_first_child() is not None
             assert window.get_width() > 0 and window.get_height() > 0
@@ -80,7 +105,6 @@ def next_page():
     return False
 
 
-app.connect("activate", activate)
 app.run([])
 if failure:
     sys.exit(failure[0])

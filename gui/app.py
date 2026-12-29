@@ -564,6 +564,8 @@ class Window(Adw.ApplicationWindow):
 
 class Application(Adw.Application):
     def __init__(self):
+        # Leave Adw.StyleManager at DEFAULT (prefer light unless the *system*
+        # prefers dark). Standard GTK/libadwaita widgets react automatically.
         super().__init__(application_id="org.giatti.UCM", flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
 
     def do_activate(self):

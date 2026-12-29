@@ -120,5 +120,5 @@ jobs:
           sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11
       - name: Render four pages with mocked transport
         run: |
-          LANG=C.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
-          UCM_SMOKE_DARK=1 LANGUAGE=pt_BR LANG=pt_BR.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
+          ADW_DEBUG_COLOR_SCHEME=prefer-light UCM_EXPECT_DARK=0 LANG=C.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
+          ADW_DEBUG_COLOR_SCHEME=prefer-dark UCM_EXPECT_DARK=1 LANGUAGE=pt_BR LANG=pt_BR.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
