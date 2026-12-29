@@ -4,7 +4,7 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="1.9.0"
+UCM_VERSION="1.10.0"
 export UCM_VERSION
 
 # Default installation paths (fixed relative to root_prefix in install/uninstall).
@@ -559,7 +559,7 @@ _validate_install_tree() {
         fi
     fi
     local rel
-    for rel in "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
+    for rel in "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
         local full="${root_prefix}/${rel}"
         if [[ -L "$full" ]] || path_has_symlink_component "$full" "$stop_at"; then
             echo "Error: installation path '$full' contains a symlink component." >&2
@@ -593,6 +593,8 @@ install_ucm() {
     install -d -m 755 "$lib_dir" "$lib_dir/lib"
     install -m 755 "$project_dir/ucm.sh" "$lib_dir/ucm.sh"
     install -m 644 "$project_dir"/lib/*.sh "$lib_dir/lib/"
+    install -d -m 755 "$lib_dir/prune"
+    install -m 644 "$project_dir/prune/catalog.json" "$project_dir/prune/planner.py" "$lib_dir/prune/" || return 1
     if [[ -f "$lib_dir/lib/user_maint.sh" ]]; then
         chmod 755 "$lib_dir/lib/user_maint.sh"
     fi

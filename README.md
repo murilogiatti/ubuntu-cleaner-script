@@ -7,9 +7,13 @@
 <a name="english"></a>
 ## Features (English)
 
-A modular, hardened system maintenance, preventive diagnostics, and cache cleanup tool for Ubuntu and Debian-based systems (**v1.9.0**). It combines system-level package/log maintenance with process-aware user-level cache cleanup, keeping higher-impact operations strictly opt-in.
+A modular, hardened system maintenance, preventive diagnostics, and cache cleanup tool for Ubuntu and Debian-based systems (**v1.10.0**). It combines system-level package/log maintenance with process-aware user-level cache cleanup, keeping higher-impact operations strictly opt-in.
 
-### Architecture & Safety (v1.9.0)
+### Read-only pruning audit (1.10)
+
+Run `./ucm.sh --json-audit` as a normal user (Python 3 required). It reports inventory, conditional risk and NVIDIA health; it never executes pruning. See [PRUNING.md](docs/PRUNING.md). Existing maintenance and the weekly timer are unchanged.
+
+### Architecture & Safety (v1.10.0)
 - **Batched I/O Cleanup (`-xdev`):** Filters existing non-symlink cache directories confined under the target base and executes `find ... -xdev -mindepth 1 -delete` per module without crossing mount points.
 - **Process-Aware Guards (Fail-Closed):** Skips running browsers, Electron IDEs/agents (VS Code, VSCodium, Cursor, Codex, Antigravity, Hydra Launcher), Steam, and running Flatpak apps (`flatpak ps`), failing closed if process inspection is unavailable.
 - **Single User-Session Execution (No Shell Interpolation):** Runs user-level tasks via the fixed `lib/user_maint.sh` entry point with positional arguments (`runuser`/`su`), strictly refusing `root` (UID 0).
@@ -93,9 +97,13 @@ A modular, hardened system maintenance, preventive diagnostics, and cache cleanu
 <a name="português"></a>
 ## Funcionalidades (Português)
 
-Ferramenta modular e endurecida de manutenção, diagnósticos preventivos e limpeza de caches para Ubuntu e sistemas baseados em Debian (**v1.9.0**), mantendo operações de maior impacto estritamente sob *opt-in*.
+Ferramenta modular e endurecida de manutenção, diagnósticos preventivos e limpeza de caches para Ubuntu e sistemas baseados em Debian (**v1.10.0**), mantendo operações de maior impacto estritamente sob *opt-in*.
 
-### Arquitetura & Segurança (v1.9.0)
+### Auditoria de poda somente leitura (1.10)
+
+Execute `./ucm.sh --json-audit` como usuário normal (Python 3 necessário). Relata inventário, risco condicional e saúde NVIDIA, sem executar poda. Veja [PRUNING.md](docs/PRUNING.md). A manutenção e o timer semanal continuam iguais.
+
+### Arquitetura & Segurança (v1.10.0)
 - **Limpeza em Lote (`-xdev`):** Filtra diretórios existentes sem symlinks confinados sob o diretório base e executa `find ... -xdev -mindepth 1 -delete` sem cruzar pontos de montagem.
 - **Guarda de Processos (*Fail-Closed*):** Pula navegadores, apps Electron (VS Code, VSCodium, Cursor, Codex, Antigravity, Hydra Launcher), Steam e apps Flatpak (`flatpak ps`) que estejam abertos.
 - **Sessão Única de Usuário (Sem Interpolação):** Executa a manutenção pessoal via `lib/user_maint.sh` com argumentos posicionais (`runuser`/`su`), recusando `root` (UID 0).

@@ -408,6 +408,11 @@ install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" >/dev/null
 [[ -x "$MOCK_ROOT/usr/local/sbin/ucm.sh" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/.ucm-installed" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/lib/diagnostics.sh" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/catalog.json" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/planner.py" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/lib/gpu_health.sh" ]]
+# Validate the installed artifact without accessing the system or using root.
+python3 -I -B "$MOCK_ROOT/usr/local/lib/ucm/prune/planner.py" --validate-catalog >/dev/null
 [[ -x "$MOCK_ROOT/usr/local/lib/ucm/lib/user_maint.sh" ]]
 
 uninstall_ucm "$MOCK_ROOT" >/dev/null
