@@ -116,7 +116,7 @@ PY
     export HOME="$FIX/home"
     export MUTATION_LOG="$FIX/mutations"
     mkdir -p "$FIX/mutation-bin"
-    for command in apt apt-get snap sudo pkexec flock rm mkdir install tee journalctl timeshift; do
+    for command in apt apt-get snap sudo pkexec flock rm mkdir install tee timeshift; do
         cat > "$FIX/mutation-bin/$command" <<'MOCK'
 #!/bin/bash
 printf '%s\n' "$0 $*" >> "$MUTATION_LOG"

@@ -7,6 +7,7 @@ import os
 import pwd
 from pathlib import Path
 import shutil
+import re
 import stat
 import subprocess
 import sys
@@ -49,12 +50,23 @@ def load_catalog():
             for p in item["probes"]
         ):
             raise ValueError("invalid probes")
-        if item.get("audit_verifier") not in (None, "apt_downloads"):
+        if item.get("audit_verifier") not in (None, "apt_downloads", "explicit_evidence", "snap_reserve", "kernel_reserve"):
             raise ValueError("unknown audit verifier")
         if item.get("unverified_risk") not in (None, "red", "yellow"):
             raise ValueError("invalid unverified risk")
         if item["risk"] == "red" and item.get("unverified_risk") not in (None, "red"):
             raise ValueError("red rule cannot be downgraded")
+        if item.get("action") not in (None, "package", "unit", "reporting_units", "apt_cache", "snap_inventory", "autostart"):
+            raise ValueError("unknown execution action")
+        if (item["risk"] == "red" or item.get("unverified_risk") == "red" or
+                item["operation"] in ("review", "protect")) and item.get("action"):
+            raise ValueError("locked or review rule cannot define an action")
+        action_map = {"remove-package": "package", "disable-service": "unit",
+                      "disable-optional": "reporting_units", "remove-revision": "snap_inventory",
+                      "remove-snap": "snap_inventory", "disable-autostart": "autostart", "clean-cache": "apt_cache"}
+        if item.get("action") and (action_map.get(item["operation"]) != item["action"] or
+                                   item["action"] == "apt_cache" and item["id"] != "apt-cache"):
+            raise ValueError("action does not match audited catalogue operation")
         seen.add(item["id"])
     return data
 
@@ -206,13 +218,122 @@ def classify(item, probes):
                 size_bytes=None, observations=probes)
 
 
+def snap_candidates(inv):
+    if inv.snaps is None:
+        return None, []
+    candidates, evidence = [], []
+    locked = [p["pattern"] for i in load_catalog()["items"] if i["risk"] == "red" or i.get("unverified_risk") == "red"
+              for p in i["probes"] if p["kind"] == "snap"]
+    for name in sorted({s.get("name", "") for s in inv.snaps}):
+        group = [s for s in inv.snaps if s.get("name") == name]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+            return None, []
+        active = [s for s in group if s.get("status") == "active"]
+        if len(active) != 1 or any(not re.fullmatch(r"[0-9]+", str(s.get("revision", ""))) for s in group):
+            continue
+        try:
+            data = json.loads((Path("/var/lib/snapd/sequence") / (name + ".json")).read_text())
+            sequence = [str(v["revision"]) for v in data["sequence"]]
+            current = str(active[0]["revision"])
+            if (str(data["current"]) != current or len(set(sequence)) != len(sequence)
+                    or set(sequence) != {str(s["revision"]) for s in group}
+                    or sequence[-1] != current):
+                continue
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+        # Actual snapd sequence, not numeric revision order. Ambiguous post-revert order stays protected.
+        reserve = sequence[-2] if len(sequence) >= 2 else None
+        evidence.append({"name": name, "active": current, "reserve": reserve})
+        if any(fnmatch.fnmatchcase(name, p) for p in locked):
+            continue
+        candidates.extend({"name": name, "revision": str(s["revision"]),
+                           "size_bytes": s.get("installed-size")} for s in group if str(s["revision"]) in sequence[:-2])
+    return candidates, evidence
+
+
+def kernel_candidates(inv):
+    if inv.packages is None:
+        return None, []
+    running = os.uname().release
+    pre = re.compile(r"linux-image-(?:unsigned-)?([0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[a-zA-Z0-9-]+)$")
+    images = {n: pre.fullmatch(n).group(1) for n in inv.packages if pre.fullmatch(n)}
+    evidence = {"running": running, "protected": sorted(images), "reason": "known_good_previous_not_verified"}
+    if len(images) <= 2:
+        evidence["reason"] = "at_most_two_installed_images"
+        return [], [evidence]
+    code, out = call("prune_audit.sh", "previous-kernel", timeout=12)
+    match = re.fullmatch(r"Linux version ([^ ]+) .+", out.strip()) if code == 0 else None
+    old = match.group(1) if match else None
+    if old is None or old == running or old not in images.values() or running not in images.values():
+        return [], [evidence]
+    # Require unique installed images, same flavour, and strictly older than BOTH booted kernels.
+    if len(set(images.values())) != len(images):
+        return [], [evidence]
+    def version(v):
+        m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-(\d+)-(.+)", v)
+        return ((tuple(map(int,m.groups()[:4])),m.group(5)) if m else ((), ""))
+    now_v, flavour = version(running)
+    previous_v, old_flavour = version(old)
+    if not now_v or flavour != old_flavour or previous_v >= now_v:
+        return [], [evidence]
+    protected_patterns = [p["pattern"] for i in load_catalog()["items"] if i["id"]=="kernel-reserve"
+                          for p in i["probes"] if p["kind"]=="kernel"]
+    candidates = [n for n, v in images.items() if version(v)[1] == flavour and version(v)[0] < previous_v
+                  and not any(fnmatch.fnmatchcase(v,p) for p in protected_patterns)]
+    return sorted(candidates), [{"running": running, "previous_boot_completed": old,
+                                 "protected": sorted(set(images)-set(candidates))}]
+
+
+def verify_item(item, inventory, result):
+    if item.get("audit_verifier") == "snap_reserve":
+        candidates, evidence = snap_candidates(inventory)
+        result["reserve_evidence"] = evidence
+        result["candidates"] = candidates
+        if candidates:
+            result["state"] = "present"
+        # Inventory does not establish an exact offline inverse.
+    elif item.get("audit_verifier") == "kernel_reserve":
+        candidates, evidence = kernel_candidates(inventory)
+        result["reserve_evidence"] = evidence
+        result["candidates"] = candidates
+        if evidence and evidence[0].get("reason") == "at_most_two_installed_images":
+            result["state"] = "absent"
+        if candidates:
+            # Positive prior completed boot and strict reserve establish candidate safety.
+            # Exact package inverse is a separate mandatory planning gate.
+            result.update(state="present", condition_verified=True, effective_risk="green")
+    elif item.get("audit_verifier") == "explicit_evidence":
+        result["verification_required"] = "Positive evidence of non-use required; mere presence does not prove safety."
+        if item["id"] == "spice-vdagent" and result["state"] == "present" and not any(p["partial"] for p in result["observations"]):
+            code, out = call("prune_audit.sh", "physical-host")
+            if code == 0 and out.strip() == "physical":
+                result["verification_evidence"] = "physical host, no SPICE virtio channel"
+                result.update(condition_verified=True, effective_risk="green")
+                # Explicit non-use evidence and APT inverse are still required in plan.
+        if item["id"] == "hunspell-pt-pt":
+            result["verification_evidence"] = {"pt_br_installed": inventory.packages is not None and "hunspell-pt-br" in inventory.packages}
+        if item["id"].startswith("ibus-"):
+            result["verification_evidence"] = {"installed_input_method": result["state"] == "present",
+                                               "all_user_input_sources_verified": False}
+        if item["id"] in ("orca-autostart", "geoclue-demo-autostart"):
+            result["verification_evidence"] = {"desktop_entries": [m["name"] for p in result["observations"]
+                                               for m in p["matches"]], "all_users_nonuse_verified": False}
+        if item["id"] in ("motd-news", "ubuntu-report-insights"):
+            result["verification_evidence"] = {"units": [m for p in result["observations"] if p["kind"]=="unit"
+                                                          for m in p["matches"]],
+                                               "optional_use_attestation_required": True}
+    return result
+
+
 def audit():
+
     catalog = load_catalog()
     inventory = Inventory()
     items = []
     for item in catalog["items"]:
         observations = [inventory.probe(probe) for probe in item["probes"]]
         result = classify(item, observations)
+        result = verify_item(item, inventory, result)
         # Only report a total for one kind, without double-counting overlapping evidence.
         matches = [m for p in observations for m in p["matches"]]
         kinds = {p["kind"] for p in observations}

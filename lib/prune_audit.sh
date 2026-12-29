@@ -15,5 +15,20 @@ case "${1:-}" in
         [[ -S /run/snapd.socket ]] || exit 3
         timeout 5 curl --silent --show-error --fail --noproxy '*' --unix-socket /run/snapd.socket 'http://localhost/v2/snaps?select=all'
         ;;
+    physical-host)
+        [[ $# == 1 ]] || exit 2
+        # systemd-detect-virt exits 1 and prints "none" on a physical host.
+        rc=0
+        output=$(timeout 3 systemd-detect-virt) || rc=$?
+        [[ "$rc" == 1 && "$output" == none && ! -e /dev/virtio-ports/com.redhat.spice.0 ]] || exit 3
+        printf 'physical\n'
+        ;;
+    previous-kernel)
+        [[ $# == 1 ]] || exit 2
+        # Require kernel version AND startup-completed event from the same previous boot.
+        completed=$(timeout 5 journalctl -b -1 --no-pager -o cat -n 1 MESSAGE_ID=b07a249cd024414a82dd00cd181378ff _PID=1) || exit 3
+        [[ "$completed" == *"Startup finished in "* ]] || exit 3
+        timeout 5 journalctl -b -1 -k --no-pager -o cat -n 1 -g '^Linux version '
+        ;;
     *) exit 2;;
 esac

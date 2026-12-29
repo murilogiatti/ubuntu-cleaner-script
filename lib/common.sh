@@ -4,12 +4,13 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="1.10.0"
+UCM_VERSION="1.11.0"
 export UCM_VERSION
 
 # Default installation paths (fixed relative to root_prefix in install/uninstall).
 UCM_LIB_REL="usr/local/lib/ucm"
 UCM_BIN_REL="usr/local/sbin/ucm.sh"
+UCM_POLICY_REL="usr/share/polkit-1/actions/org.giatti.ucm.prune.policy"
 UCM_CRON_REL="etc/cron.weekly/ucm"
 UCM_LEGACY_CRON_REL="etc/cron.weekly/manutencao-semanal"
 UCM_LOGROTATE_REL="etc/logrotate.d/ucm"
@@ -117,7 +118,7 @@ acquire_ucm_lock() {
         echo "Error: lock path '$lock_file' must not contain symlinks." >&2
         return 1
     fi
-    if ! { exec 9>"$lock_file"; } 2>/dev/null; then
+    if ! { exec 9>>"$lock_file"; } 2>/dev/null; then
         echo "Error: unable to open lock file '$lock_file'." >&2
         return 1
     fi
@@ -559,7 +560,7 @@ _validate_install_tree() {
         fi
     fi
     local rel
-    for rel in "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
+    for rel in "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
         local full="${root_prefix}/${rel}"
         if [[ -L "$full" ]] || path_has_symlink_component "$full" "$stop_at"; then
             echo "Error: installation path '$full' contains a symlink component." >&2
@@ -594,7 +595,10 @@ install_ucm() {
     install -m 755 "$project_dir/ucm.sh" "$lib_dir/ucm.sh"
     install -m 644 "$project_dir"/lib/*.sh "$lib_dir/lib/"
     install -d -m 755 "$lib_dir/prune"
-    install -m 644 "$project_dir/prune/catalog.json" "$project_dir/prune/planner.py" "$lib_dir/prune/" || return 1
+    install -m 644 "$project_dir/prune/catalog.json" "$project_dir/prune/planner.py" "$project_dir/prune/transaction.py" "$lib_dir/prune/" || return 1
+    install -m 755 "$project_dir/prune/helper.sh" "$lib_dir/prune/helper.sh" || return 1
+    install -d -m 755 "$root_prefix/usr/share/polkit-1/actions" || return 1
+    install -m 644 "$project_dir/polkit/org.giatti.ucm.prune.policy" "$root_prefix/$UCM_POLICY_REL" || return 1
     if [[ -f "$lib_dir/lib/user_maint.sh" ]]; then
         chmod 755 "$lib_dir/lib/user_maint.sh"
     fi
@@ -643,7 +647,7 @@ EOF
 
     if [[ -z "$root_prefix" && "$EUID" -eq 0 ]]; then
         chown -R root:root "$lib_dir"
-        chown root:root "$bin_path"
+        chown root:root "$bin_path" "$root_prefix/$UCM_POLICY_REL"
         [[ -f "$logrotate_path" ]] && chown root:root "$logrotate_path"
         [[ -f "$systemd_dir/ucm.service" ]] && chown root:root "$systemd_dir/ucm.service" "$systemd_dir/ucm.timer"
         [[ -f "$cron_path" ]] && chown root:root "$cron_path"
@@ -686,7 +690,7 @@ uninstall_ucm() {
         systemctl daemon-reload 2>/dev/null || true
     fi
 
-    rm -f "$cron_path" "$legacy_cron" "$bin_path" "$logrotate_path"
+    rm -f "$cron_path" "$legacy_cron" "$bin_path" "$logrotate_path" "$root_prefix/$UCM_POLICY_REL"
     if [[ -f "$default_log" && ! -L "$default_log" ]]; then
         rm -f "$default_log" 2>/dev/null || true
     fi
