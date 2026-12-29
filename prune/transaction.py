@@ -5,6 +5,7 @@ import configparser
 import contextlib
 import fcntl
 import hashlib
+import hmac
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import secrets
 import stat
 import subprocess
 import sys
@@ -21,6 +23,9 @@ import uuid
 ROOT = Path(__file__).resolve().parent.parent
 INSTALLED = Path("/usr/local/lib/ucm")
 RUNS = Path("/var/lib/ucm/prune/runs")
+KEY = RUNS.parent / "plan-hmac.key"
+USED = RUNS.parent / "used-authorizations"
+SEAL_TTL = 900
 LOCK = Path("/run/ucm.lock")
 CACHE = Path("/var/cache/apt/archives")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
@@ -28,9 +33,6 @@ MAX_INPUT = 2 * 1024 * 1024
 PKG = re.compile(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9][a-z0-9-]*)?")
 UNIT = re.compile(r"[A-Za-z0-9_.@-]+\.(?:service|socket|timer)")
 HEX = re.compile(r"[a-f0-9]{64}")
-spec = importlib.util.spec_from_file_location("ucm_planner", ROOT / "prune/planner.py")
-planner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(planner)
 
 
 class Refused(RuntimeError):
@@ -74,10 +76,108 @@ def protected(path, directory=False):
     """Root-owned, not writable by group/world, no symlink anywhere."""
     for p in [*reversed(path.parents), path]:
         s = p.lstat()
-        require(s.st_uid == 0 and not s.st_mode & 0o022 and not stat.S_ISLNK(s.st_mode),
+        require(s.st_uid == 0 and s.st_gid == 0 and not s.st_mode & 0o022 and not stat.S_ISLNK(s.st_mode),
                 f"unprotected path: {p}")
         require(stat.S_ISDIR(s.st_mode) if p != path or directory else stat.S_ISREG(s.st_mode),
                 f"unexpected file type: {p}")
+
+
+def validate_installation():
+    require(os.geteuid() == 0 and ROOT == INSTALLED and
+            Path(os.path.abspath(__file__)) == INSTALLED / "prune/transaction.py",
+            "installed root helper required")
+    for p in (INSTALLED, INSTALLED / "lib", INSTALLED / "prune"):
+        protected(p, directory=True)
+    for rel in ("prune/helper.sh", "prune/transaction.py", "prune/planner.py",
+                "prune/catalog.json", "lib/prune_ops.sh", "lib/prune_audit.sh", "lib/gpu_health.sh"):
+        protected(INSTALLED / rel)
+
+
+def load_planner():
+    # Refuse before importing any project code when called as an elevated entry point.
+    if __name__ == "__main__" and sys.argv[1:] != ["plan"]:
+        validate_installation()
+    spec = importlib.util.spec_from_file_location("ucm_planner", ROOT / "prune/planner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+planner = None
+
+
+def private_history():
+    for p in (RUNS.parent.parent, RUNS.parent, RUNS, USED):
+        p.mkdir(mode=0o700, exist_ok=True)
+        protected(p, directory=True)
+        require(p.stat().st_mode & 0o777 == 0o700, "history must be root-private")
+
+
+def signing_key(create=False):
+    # Caller holds the shared lock. Never accept a path or key from stdin.
+    if create and not KEY.exists():
+        fd = os.open(KEY, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(32))
+            f.flush()
+            os.fsync(f.fileno())
+        dfd = os.open(KEY.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    protected(KEY)
+    st = KEY.lstat()
+    require(st.st_mode & 0o777 == 0o600 and st.st_nlink == 1, "unsafe signing key")
+    with KEY.open("rb") as f:
+        key = f.read(33)
+    require(len(key) == 32, "invalid signing key")
+    return key
+
+
+def seal_plan(plan, uid, host, key, now=None):
+    verify_plan(plan, uid, host)
+    now = int(time.time()) if now is None else now
+    body = {"plan": plan, "authorization": {"uid": uid, "issued": now,
+            "expires": now + SEAL_TTL, "nonce": secrets.token_hex(16)}}
+    return {**body, "mac": hmac.new(key, canonical(body), hashlib.sha256).hexdigest()}
+
+
+def verify_seal(sealed, uid, key, now=None, historical=False):
+    require(type(sealed) is dict and set(sealed) == {"plan", "authorization", "mac"},
+            "root-authenticated seal required")
+    body = {k: sealed[k] for k in ("plan", "authorization")}
+    mac = sealed["mac"]
+    require(type(mac) is str and HEX.fullmatch(mac) and
+            hmac.compare_digest(mac, hmac.new(key, canonical(body), hashlib.sha256).hexdigest()),
+            "root authorization MAC mismatch")
+    auth = body["authorization"]
+    require(auth["uid"] == uid and body["plan"]["manifest"]["uid"] == uid,
+            "authorization belongs to another caller")
+    require(type(auth["issued"]) is int and type(auth["expires"]) is int and
+            auth["expires"] - auth["issued"] == SEAL_TTL and
+            re.fullmatch(r"[a-f0-9]{32}", auth["nonce"]), "invalid authorization")
+    now = int(time.time()) if now is None else now
+    require(historical or auth["issued"] <= now <= auth["expires"], "authorization expired")
+    return body["plan"]
+
+
+def consume_seal(sealed, run_id):
+    # Persist the single-use nonce before any mutation, including snapshots.
+    nonce = sealed["authorization"]["nonce"]
+    try:
+        fd = os.open(USED / nonce, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        raise Refused("authorization already consumed") from None
+    with os.fdopen(fd, "w") as f:
+        f.write(run_id + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    dfd = os.open(USED, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
 
 
 def cache_meta(path):
@@ -572,7 +672,7 @@ def exclusive(lock=LOCK):
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         st = os.fstat(fd)
-        require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022 and st.st_nlink == 1,
+        require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_gid == 0 and not st.st_mode & 0o022 and st.st_nlink == 1,
                 "unsafe shared lock")
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -608,10 +708,12 @@ def verify_plan(plan, uid, host):
     return m
 
 
-def execute_plan(plan, uid, host, folder):
+def execute_plan(plan, uid, host, folder, sealed=None):
     m = verify_plan(plan, uid, host)
     record = {"run_id": folder.name, "uid": uid, "plan": plan, "snapshot": None, "status": "preparing",
               "steps": [], "created_at": int(time.time())}
+    if sealed is not None:
+        record["seal"] = sealed
     save_record(folder, record)
     try:
         for op in m["operations"]:
@@ -718,7 +820,7 @@ def copy_to_user(uid, record):
 
 
 def privileged(action):
-    require(os.geteuid() == 0 and ROOT == INSTALLED, "installed root helper required")
+    validate_installation()
     raw_uid = os.environ.get("PKEXEC_UID", "")
     require(raw_uid.isdecimal() and int(raw_uid) > 0, "pkexec caller UID required")
     uid = int(raw_uid)
@@ -726,34 +828,34 @@ def privileged(action):
     os.environ.clear()
     os.environ.update(ENV)
     os.umask(0o077)
-    for p in (ROOT, ROOT / "lib", ROOT / "prune"):
-        protected(p, directory=True)
-    for p in (ROOT / "lib/prune_ops.sh", ROOT / "lib/prune_audit.sh", ROOT / "lib/gpu_health.sh",
-              ROOT / "prune/planner.py", ROOT / "prune/catalog.json", Path(__file__)):
-        protected(p)
     host = Host()
     request = read_json(sys.stdin.buffer)
     with exclusive():
-        # Create history only after validating the plan, never at planning time.
-        if action == "apply":
+        if action == "seal":
             verify_plan(request, uid, host)
-        for p in (RUNS.parent.parent, RUNS.parent, RUNS):
-            p.mkdir(mode=0o700, exist_ok=True)
-            protected(p, directory=True)
-        require(RUNS.stat().st_mode & 0o077 == 0, "history must be root-private")
+            private_history()
+            print(json.dumps(seal_plan(request, uid, host, signing_key(create=True))))
+            return 0
         if action == "apply":
+            private_history()
+            plan = verify_seal(request, uid, signing_key())
+            verify_plan(plan, uid, host)
             folder = RUNS / uuid.uuid4().hex
+            consume_seal(request, folder.name)
             folder.mkdir(mode=0o700)
-            record = execute_plan(request, uid, host, folder)
+            record = execute_plan(plan, uid, host, folder, sealed=request)
         elif action == "rollback":
             require(type(request) is dict and set(request) == {"run_id"} and
                     type(request["run_id"]) is str and re.fullmatch(r"[a-f0-9]{32}", request["run_id"]), "invalid run ID")
+            private_history()
             folder = RUNS / request["run_id"]
             protected(folder, directory=True)
             protected(folder / "record.json")
             with (folder / "record.json").open("rb") as f:
                 record = read_json(f)
             require(record["run_id"] == folder.name, "history identity mismatch")
+            require(verify_seal(record.get("seal"), uid, signing_key(), historical=True) == record["plan"],
+                    "stored plan authorization mismatch")
             record = reverse_run(record, uid, host, folder)
         else:
             raise Refused("invalid privileged action")
@@ -764,12 +866,14 @@ def privileged(action):
 
 
 def main():
+    global planner
     try:
+        planner = load_planner()
         if sys.argv[1:] == ["plan"]:
             require(os.getuid() != 0, "plan as normal user")
             print(json.dumps(make_plan(read_json(sys.stdin.buffer), os.getuid(), Host()), ensure_ascii=False))
             return 0
-        if len(sys.argv) == 2 and sys.argv[1] in ("apply", "rollback"):
+        if len(sys.argv) == 2 and sys.argv[1] in ("seal", "apply", "rollback"):
             return privileged(sys.argv[1])
         raise Refused("unsupported mode")
     except Exception as exc:
@@ -779,3 +883,5 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+else:
+    planner = load_planner()

@@ -560,7 +560,7 @@ _validate_install_tree() {
         fi
     fi
     local rel
-    for rel in "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
+    for rel in "var/lib/ucm" "var/lib/ucm/prune" "var/lib/ucm/prune/runs" "var/lib/ucm/prune/used-authorizations" "$UCM_LIB_REL/lib/prune_ops.sh" "$UCM_LIB_REL/lib/prune_audit.sh" "$UCM_LIB_REL/lib/gpu_health.sh" "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
         local full="${root_prefix}/${rel}"
         if [[ -L "$full" ]] || path_has_symlink_component "$full" "$stop_at"; then
             echo "Error: installation path '$full' contains a symlink component." >&2
@@ -589,16 +589,42 @@ install_ucm() {
     local logrotate_path="${root_prefix}/${UCM_LOGROTATE_REL}"
     local systemd_dir="${root_prefix}/${UCM_SYSTEMD_REL}"
 
+    # Production destinations must already be trusted, or not yet exist.
+    # Test prefixes are isolated fixtures; never chown outside a real install.
+    local -a ownership=()
+    local target meta owner group mode
+    if [[ -z "$root_prefix" ]]; then
+        [[ "$EUID" -eq 0 ]] || return 1
+        ownership=(-o root -g root)
+        for target in / /usr /usr/local /usr/local/lib "$lib_dir" "$lib_dir/lib" "$lib_dir/prune" \
+            /usr/share /usr/share/polkit-1 /usr/share/polkit-1/actions /var /var/lib \
+            /var/lib/ucm /var/lib/ucm/prune /var/lib/ucm/prune/runs /var/lib/ucm/prune/used-authorizations; do
+            [[ ! -L "$target" ]] || return 1
+            [[ -e "$target" ]] || continue
+            [[ -d "$target" ]] || return 1
+            meta=$(stat -c '%u %g %a' -- "$target") || return 1
+            read -r owner group mode <<< "$meta"
+            [[ "$owner" == 0 && "$group" == 0 && "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+            (( (8#$mode & 0022) == 0 )) || return 1
+        done
+        # History is never made accessible to other users, even for upgrades.
+        for target in /var/lib/ucm /var/lib/ucm/prune /var/lib/ucm/prune/runs /var/lib/ucm/prune/used-authorizations; do
+            [[ ! -e "$target" ]] || [[ "$(stat -c %a -- "$target")" == 700 ]] || return 1
+        done
+    fi
+    install -d "${ownership[@]}" -m 700 "$root_prefix/var/lib/ucm" "$root_prefix/var/lib/ucm/prune" \
+        "$root_prefix/var/lib/ucm/prune/runs" "$root_prefix/var/lib/ucm/prune/used-authorizations" || return 1
+
     echo "Installing UCM application to $lib_dir..."
     mkdir -p "$(dirname "$lib_dir")" "$(dirname "$bin_path")" "$(dirname "$logrotate_path")" "$systemd_dir"
-    install -d -m 755 "$lib_dir" "$lib_dir/lib"
-    install -m 755 "$project_dir/ucm.sh" "$lib_dir/ucm.sh"
-    install -m 644 "$project_dir"/lib/*.sh "$lib_dir/lib/"
-    install -d -m 755 "$lib_dir/prune"
-    install -m 644 "$project_dir/prune/catalog.json" "$project_dir/prune/planner.py" "$project_dir/prune/transaction.py" "$lib_dir/prune/" || return 1
-    install -m 755 "$project_dir/prune/helper.sh" "$lib_dir/prune/helper.sh" || return 1
-    install -d -m 755 "$root_prefix/usr/share/polkit-1/actions" || return 1
-    install -m 644 "$project_dir/polkit/org.giatti.ucm.prune.policy" "$root_prefix/$UCM_POLICY_REL" || return 1
+    install -d "${ownership[@]}" -m 755 "$lib_dir" "$lib_dir/lib" || return 1
+    install -m 755 "${ownership[@]}" "$project_dir/ucm.sh" "$lib_dir/ucm.sh" || return 1
+    install -m 644 "${ownership[@]}" "$project_dir"/lib/*.sh "$lib_dir/lib/" || return 1
+    install -d "${ownership[@]}" -m 755 "$lib_dir/prune" || return 1
+    install -m 644 "${ownership[@]}" "$project_dir/prune/catalog.json" "$project_dir/prune/planner.py" "$project_dir/prune/transaction.py" "$lib_dir/prune/" || return 1
+    install -m 755 "${ownership[@]}" "$project_dir/prune/helper.sh" "$lib_dir/prune/helper.sh" || return 1
+    install -d "${ownership[@]}" -m 755 "$root_prefix/usr/share/polkit-1/actions" || return 1
+    install -m 644 "${ownership[@]}" "$project_dir/polkit/org.giatti.ucm.prune.policy" "$root_prefix/$UCM_POLICY_REL" || return 1
     if [[ -f "$lib_dir/lib/user_maint.sh" ]]; then
         chmod 755 "$lib_dir/lib/user_maint.sh"
     fi
@@ -646,7 +672,7 @@ EOF
     fi
 
     if [[ -z "$root_prefix" && "$EUID" -eq 0 ]]; then
-        chown -R root:root "$lib_dir"
+        chown root:root "$lib_dir/$UCM_MARKER_FILE"
         chown root:root "$bin_path" "$root_prefix/$UCM_POLICY_REL"
         [[ -f "$logrotate_path" ]] && chown root:root "$logrotate_path"
         [[ -f "$systemd_dir/ucm.service" ]] && chown root:root "$systemd_dir/ucm.service" "$systemd_dir/ucm.timer"

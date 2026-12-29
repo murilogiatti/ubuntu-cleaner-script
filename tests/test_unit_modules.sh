@@ -412,6 +412,11 @@ install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" >/dev/null
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/planner.py" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/transaction.py" ]]
 [[ -x "$MOCK_ROOT/usr/local/lib/ucm/prune/helper.sh" ]]
+[[ "$(stat -c %a "$MOCK_ROOT/usr/local/lib/ucm/prune/helper.sh")" == 755 ]]
+[[ "$(stat -c %a "$MOCK_ROOT/usr/local/lib/ucm/prune/transaction.py")" == 644 ]]
+[[ "$(stat -c %a "$MOCK_ROOT/var/lib/ucm/prune/runs")" == 700 ]]
+[[ "$(stat -c %a "$MOCK_ROOT/var/lib/ucm/prune/used-authorizations")" == 700 ]]
+[[ ! -e "$MOCK_ROOT/var/lib/ucm/prune/plan-hmac.key" ]]
 [[ -f "$MOCK_ROOT/usr/share/polkit-1/actions/org.giatti.ucm.prune.policy" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/lib/gpu_health.sh" ]]
 # Validate the installed artifact without accessing the system or using root.

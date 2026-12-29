@@ -17,7 +17,7 @@ case "${1:-}" in
         ;;
     package-files)
         [[ $# == 2 ]] && pkg "$2" || exit 2
-        /usr/bin/dpkg-query -L "$2"
+        /usr/bin/dpkg-query -L -- "$2"
         ;;
     package-manual|package-auto|package-hold)
         [[ $# == 1 ]] || exit 2
@@ -25,7 +25,7 @@ case "${1:-}" in
         /usr/bin/apt-mark "$op"
         ;;
     deb-info)
-        [[ $# == 2 && "$2" == /var/cache/apt/archives/*.deb && "${2##*/}" =~ ^[A-Za-z0-9_.+%:~-]+\.deb$ ]] || exit 2
+        [[ $# == 2 && "$2" == "/var/cache/apt/archives/${2##*/}" && "${2##*/}" =~ ^[A-Za-z0-9_.+%:~-]+\.deb$ ]] || exit 2
         /usr/bin/dpkg-deb -f "$2" Package Version Architecture
         ;;
     apt-metadata)
@@ -34,7 +34,7 @@ case "${1:-}" in
         ;;
     unit-info)
         [[ $# == 2 ]] && unit "$2" || exit 2
-        /usr/bin/systemctl show --no-pager -p Id -p LoadState -p ActiveState -p SubState -p UnitFileState -p NeedDaemonReload -p Triggers -p TriggeredBy "$2"
+        /usr/bin/systemctl show --no-pager -p Id -p LoadState -p ActiveState -p SubState -p UnitFileState -p NeedDaemonReload -p Triggers -p TriggeredBy -- "$2"
         ;;
     snapshot-list)
         require_privileged
@@ -60,7 +60,7 @@ case "${1:-}" in
     package-mark)
         require_privileged
         [[ $# == 3 && "$2" =~ ^(auto|manual)$ ]] && pkg "$3" || exit 2
-        /usr/bin/apt-mark "$2" "$3"
+        /usr/bin/apt-mark "$2" -- "$3"
         ;;
     unit-change)
         require_privileged

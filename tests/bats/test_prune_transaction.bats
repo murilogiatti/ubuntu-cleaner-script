@@ -44,3 +44,38 @@ check() {
 @test "1.11 inverse reinstalls exact package and original mark, refuses changed version" { check test_package_inverse; }
 @test "1.11 missing original snapshot blocks reverse" { check test_snapshot_disappeared; }
 @test "1.11 positive previous boot permits only strictly older kernel candidate" { check test_positive_kernel_reserve; }
+
+@test "1.11 root seal rejects forged digest, wrong UID and expiry" { check test_seal_integrity_and_expiry; }
+@test "1.11 root seal cannot be consumed twice" { check test_seal_single_use; }
+@test "1.11 key must remain root-private" { check test_key_protected; }
+@test "1.11 protected tree rejects wrong root, symlink, group and type" { check test_installation_validation; }
+@test "1.11 real competing process holds flock" { check test_lock_other_process; }
+@test "1.11 strict Polkit active admin only and no retained authorization" {
+    run python3 -c 'import xml.etree.ElementTree as E,sys; d=E.parse(sys.argv[1]).find(".//defaults"); assert [d.find(k).text for k in ("allow_any","allow_inactive","allow_active")]==["no","no","auth_admin"]' "$ROOT/polkit/org.giatti.ucm.prune.policy"
+    [ "$status" -eq 0 ]
+}
+@test "1.11 command dispatch rejects options and injection without touching system" {
+    run bash "$ROOT/lib/prune_ops.sh" apt-sim '--purge'
+    [ "$status" -eq 2 ]
+    run bash "$ROOT/lib/prune_ops.sh" unit-info '-foo.service'
+    [ "$status" -eq 2 ]
+    run bash "$ROOT/lib/prune_ops.sh" apt-sim 'ibus-pinyin;false'
+    [ "$status" -eq 2 ]
+    run bash "$ROOT/lib/prune_ops.sh" deb-info /var/cache/apt/archives/../bad.deb
+    [ "$status" -eq 2 ]
+    run bash "$ROOT/lib/prune_ops.sh" unknown
+    [ "$status" -eq 2 ]
+}
+
+@test "1.11 wrong installation is rejected before importing project code" {
+    mkdir -p "$BATS_TEST_TMPDIR/copied/prune"
+    cp "$ROOT/prune/transaction.py" "$BATS_TEST_TMPDIR/copied/prune/"
+    printf '%s
+' 'raise RuntimeError("UNTRUSTED IMPORT WAS EXECUTED")' > "$BATS_TEST_TMPDIR/copied/prune/planner.py"
+    run python3 -I -B "$BATS_TEST_TMPDIR/copied/prune/transaction.py" seal
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"installed root helper required"* ]]
+    [[ "$output" != *"UNTRUSTED IMPORT WAS EXECUTED"* ]]
+}
+
+@test "1.11 reverse refuses state changed since recorded execution" { check test_reverse_changed_state; }

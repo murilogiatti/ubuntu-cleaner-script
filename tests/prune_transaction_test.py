@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
+import stat
 import unittest
 from unittest import mock
 
@@ -206,15 +208,107 @@ class TxTests(unittest.TestCase):
         # Production enforces root-owned inode; mock only ownership check for temporary fixture.
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"lock"
+            p.touch(mode=0o600)
             real=tx.os.fstat
             def st(fd):
                 s=real(fd)
-                return type("Stat",(),{"st_mode":s.st_mode,"st_uid":0,"st_nlink":s.st_nlink})()
+                return type("Stat",(),{"st_mode":s.st_mode,"st_uid":0,"st_gid":0,"st_nlink":s.st_nlink})()
             with mock.patch.object(tx,"protected"),mock.patch.object(tx.os,"fstat",side_effect=st):
                 with tx.exclusive(p):
                     with self.assertRaisesRegex(tx.Refused,"already running"):
                         with tx.exclusive(p):
                             pass
+    def test_seal_integrity_and_expiry(self):
+        p = self.plan("ibus-pinyin")
+        key = b"k" * 32
+        token = tx.seal_plan(p, self.uid, self.h, key, now=100)
+        self.assertEqual(tx.verify_seal(token,self.uid,key,now=101),p)
+        with self.assertRaisesRegex(tx.Refused,"seal required"):
+            tx.verify_seal(p,self.uid,key,now=101)
+        modified = copy.deepcopy(token)
+        modified["plan"]["manifest"]["request"]["evidence"]["ibus-pinyin"]="forged"
+        modified["plan"]["hash"] = tx.digest(modified["plan"]["manifest"])
+        with self.assertRaisesRegex(tx.Refused,"MAC mismatch"):
+            tx.verify_seal(modified,self.uid,key,now=101)
+        with self.assertRaisesRegex(tx.Refused,"MAC mismatch"):
+            tx.verify_seal(token,self.uid,b"x"*32,now=101)
+        with self.assertRaisesRegex(tx.Refused,"another caller"):
+            tx.verify_seal(token,self.uid+1,key,now=101)
+        with self.assertRaisesRegex(tx.Refused,"expired"):
+            tx.verify_seal(token,self.uid,key,now=100+tx.SEAL_TTL+1)
+        self.assertEqual(tx.verify_seal(token,self.uid,key,now=99999,historical=True),p)
+        self.h.inv.packages["ibus-pinyin"]=("2",1000)
+        with self.assertRaisesRegex(tx.Refused,"no longer matches"):
+            tx.verify_plan(tx.verify_seal(token,self.uid,key,now=101),self.uid,self.h)
+
+    def test_seal_single_use(self):
+        p=self.plan("apt-cache",irreversible=True)
+        token=tx.seal_plan(p,self.uid,self.h,b"k"*32)
+        with tempfile.TemporaryDirectory() as d,mock.patch.object(tx,"USED",Path(d)):
+            tx.consume_seal(token,"a"*32)
+            self.assertEqual((Path(d)/token["authorization"]["nonce"]).read_text(),"a"*32+"\n")
+            with self.assertRaisesRegex(tx.Refused,"already consumed"):
+                tx.consume_seal(token,"b"*32)
+
+    def test_key_protected(self):
+        with tempfile.TemporaryDirectory() as d,mock.patch.object(tx,"KEY",Path(d)/"key"),mock.patch.object(tx,"protected"):
+            key=tx.signing_key(create=True)
+            self.assertEqual(len(key),32)
+            self.assertEqual(tx.signing_key(),key)
+            self.assertEqual(stat.S_IMODE(tx.KEY.stat().st_mode),0o600)
+            tx.KEY.chmod(0o644)
+            with self.assertRaisesRegex(tx.Refused,"unsafe signing key"):
+                tx.signing_key()
+
+    def test_installation_validation(self):
+        from types import SimpleNamespace
+        fake=Path("/mock/ucm")
+        with mock.patch.object(tx.os,"geteuid",return_value=0), mock.patch.object(tx,"INSTALLED",fake):
+            with self.assertRaisesRegex(tx.Refused,"installed root helper"):
+                tx.validate_installation()
+        target=Path("/usr/local/lib/ucm/prune/planner.py")
+        def meta(p, mode=stat.S_IFDIR|0o755, uid=0, gid=0):
+            return SimpleNamespace(st_uid=uid,st_gid=gid,st_mode=mode)
+        for bad in (meta(target,stat.S_IFREG|0o664),meta(target,stat.S_IFLNK|0o777),
+                    meta(target,stat.S_IFREG|0o644,gid=1000),meta(target,stat.S_IFDIR|0o755)):
+            with mock.patch.object(Path,"lstat",autospec=True,side_effect=lambda p: bad if p==target else meta(p)):
+                with self.assertRaises(tx.Refused):
+                    tx.protected(target)
+        with mock.patch.object(Path,"lstat",autospec=True,side_effect=lambda p: meta(p,stat.S_IFREG|0o644) if p==target else meta(p)):
+            tx.protected(target)
+
+    def test_lock_other_process(self):
+        # Actual external flock holder, no root or system paths involved.
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"lock"
+            p.touch(mode=0o600)
+            proc=subprocess.Popen(["/usr/bin/flock","-x",str(p),"/bin/sh","-c","echo locked; read x"],
+                                  stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+            try:
+                self.assertEqual(proc.stdout.readline().strip(),"locked")
+                real=tx.os.fstat
+                def st(fd):
+                    s=real(fd)
+                    return type("Stat",(),{"st_mode":s.st_mode,"st_uid":0,"st_gid":0,"st_nlink":s.st_nlink})()
+                with mock.patch.object(tx,"protected"),mock.patch.object(tx.os,"fstat",side_effect=st):
+                    with self.assertRaisesRegex(tx.Refused,"already running"):
+                        with tx.exclusive(p):
+                            self.fail("entered despite another process holding flock")
+            finally:
+                proc.communicate("done\n",timeout=5)
+
+    def test_reverse_changed_state(self):
+        p=self.plan("ibus-pinyin")
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d)
+            r=tx.execute_plan(p,self.uid,self.h,folder)
+            self.assertEqual(r["status"],"complete")
+            self.h.post_state=lambda op: {"installed":"unexpected"}
+            r=tx.reverse_run(r,self.uid,self.h,folder)
+            self.assertEqual(r["status"],"rollback_failed")
+            self.assertIn("state changed",r["rollback_error"])
+            self.assertFalse(any(e[0]=="revert" for e in self.h.events))
+
     def test_sanitized(self):
         r={"run_id":"abc","status":"complete","created_at":1,"snapshot":{"id":"foo","root_path":"secret"},
            "steps":[{"id":"x","state":"complete","revert_mode":"reinstall_pkg","private":"secret"}],

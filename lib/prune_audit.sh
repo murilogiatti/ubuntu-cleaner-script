@@ -8,8 +8,8 @@ case "${1:-}" in
         timeout 8 dpkg-query -W -f='${binary:Package}\t${db:Status-Status}\t${Version}\t${Installed-Size}\n'
         ;;
     unit)
-        [[ $# == 2 && "$2" =~ ^[A-Za-z0-9@_.-]+\.(service|socket|timer)$ ]] || exit 2
-        timeout 3 systemctl show --no-pager -p Id -p LoadState -p ActiveState -p UnitFileState -p Result "$2"
+        [[ $# == 2 && "$2" != -* && "$2" =~ ^[A-Za-z0-9@_.-]+\.(service|socket|timer)$ ]] || exit 2
+        timeout 3 systemctl show --no-pager -p Id -p LoadState -p ActiveState -p UnitFileState -p Result -- "$2"
         ;;
     snaps)
         [[ -S /run/snapd.socket ]] || exit 3
