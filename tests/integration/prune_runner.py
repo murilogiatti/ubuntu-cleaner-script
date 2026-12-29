@@ -219,9 +219,17 @@ def main():
         diagnostic_tx = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(diagnostic_tx)
         baseline_snaps = diagnostic_tx.Host().inventory(os.getuid()).snaps
-        def diagnose():
-            print("PLAN DIAGNOSTIC:", json.dumps(root_fixture("diagnose", {"draft": green, "snaps": baseline_snaps})), flush=True)
-        diagnose()
+        def diagnose(draft):
+            print("PLAN DIAGNOSTIC:", json.dumps(root_fixture("diagnose", {"draft": draft, "snaps": baseline_snaps})), flush=True)
+        diagnose(green)
+        def seal_fresh(draft):
+            # A failed root check remains a failed CI job. No retries or
+            # acceptance of a changed manifest; diagnostics identify the field.
+            try:
+                return helper("seal", draft)
+            except AssertionError:
+                diagnose(draft)
+                raise
         m = green["manifest"]
         assert m["executable"] and not m["snapshot_required"], m["blocked"]
         assert [o["id"] for o in m["operations"]] == ["apt-cache"]
@@ -246,10 +254,22 @@ def main():
         assert DESKTOP.read_bytes() == FIXTURE
         print("3. PASS: yellow/red/snapshot guards hit on real planner and seal")
 
+        # Demonstrate actual live-state invalidation deterministically with the
+        # synthetic archive, not a modified hash or mocked verifier.
+        original = destination.stat()
+        command(["sudo", "-n", "touch", "-m", "-d", f"@{original.st_mtime_ns // 1_000_000_000 + 10}", destination])
+        changed = plan(request("apt-cache", irrecoverable=True))
+        assert changed["manifest"]["operations"] != green["manifest"]["operations"]
+        assert changed["hash"] != green["hash"]
+        stale = helper("seal", green, expected=1)
+        assert "plan no longer matches live state" in stale.get("error", ""), stale
+        print("PASS: actual changed cache fixture invalidated old plan (operations metadata)")
+        assert destination.exists() and package_fingerprint() == before_packages
+
+        # Each independent scenario starts from its own fresh real simulation.
         # Plain digest forged by an unprivileged user does not authenticate a plan.
-        # Obtain the initial trusted seal, which lazily creates the root key.
-        diagnose()
-        token = helper("seal", green)
+        green = changed
+        token = seal_fresh(green)  # lazily creates the root key
         assert_refused(green, "root-authenticated seal required")
         altered = copy.deepcopy(token)
         altered["plan"]["manifest"]["request"]["irrecoverable"] = False
@@ -257,10 +277,14 @@ def main():
                                         ensure_ascii=True, sort_keys=True, separators=(",", ":"),
                                         allow_nan=False).encode()).hexdigest()
         assert_refused(altered, "MAC mismatch")
-        expired = root_fixture("expired", green)
+        expiry_draft = plan(request("apt-cache", irrecoverable=True))
+        try:
+            expired = root_fixture("expired", expiry_draft)
+        except AssertionError:
+            diagnose(expiry_draft)
+            raise
         assert_refused(expired, "authorization expired")
-        diagnose()
-        consumed = helper("seal", green)
+        consumed = seal_fresh(plan(request("apt-cache", irrecoverable=True)))
         assert root_fixture("consume", consumed)["consumed"]
         assert_refused(consumed, "authorization already consumed")
         assert destination.exists()
@@ -268,7 +292,14 @@ def main():
         assert command(["sudo", "-n", "find", RUNS, "-mindepth", "1", "-maxdepth", "1", "-type", "d"]).strip() == ""
         print("PASS: rejected requests created no execution record or mutation")
 
-        result = helper("apply", token)
+        final_draft = plan(request("apt-cache", irrecoverable=True))
+        assert {a["name"] for a in final_draft["manifest"]["operations"][0]["before"]} == expected_cache
+        token = seal_fresh(final_draft)
+        try:
+            result = helper("apply", token)
+        except AssertionError:
+            diagnose(final_draft)
+            raise
         assert result["status"] == "complete" and result["user_copy_written"], result
         run_id = result["run_id"]
         assert not set(p.name for p in ARCHIVES.glob("*.deb")) & expected_cache
