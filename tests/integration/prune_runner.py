@@ -91,8 +91,10 @@ def root_main(operation):
             "manifest_fields_changed": fields,
             "draft_snap_hash": old["snap_inventory_hash"],
             "fresh_snap_hash": new["snap_inventory_hash"],
-            "observed_snap_hash": tx.digest(snaps),
-            "baseline_snap_hash": tx.digest(baseline),
+            "observed_snap_hash": tx.snap_inventory_digest(snaps),
+            "baseline_snap_hash": tx.snap_inventory_digest(baseline),
+            "observed_snap_raw_hash": tx.digest(snaps),
+            "baseline_snap_raw_hash": tx.digest(baseline),
             "baseline_snap_order": [(x.get("name"), x.get("revision")) for x in baseline or []],
             "observed_snap_order": [(x.get("name"), x.get("revision")) for x in snaps or []],
             "snap_entries_equal_unordered": (type(baseline) is list and type(snaps) is list and
@@ -171,6 +173,8 @@ def assert_blocked(draft, reason):
 
 def assert_refused(token, expected):
     result = helper("apply", token, expected=1)
+    if expected not in result.get("error", "") and "plan" in token:
+        print("PLAN DIAGNOSTIC AT REFUSAL:", json.dumps(root_fixture("diagnose", {"draft": token["plan"], "snaps": None})), flush=True)
     assert expected in result.get("error", ""), result
     print(f"PASS: real helper refused {expected}")
 

@@ -52,6 +52,16 @@ def digest(data):
     return hashlib.sha256(canonical(data)).hexdigest()
 
 
+def snap_inventory_digest(snaps):
+    """Snapd returns a collection, not a guaranteed order for top-level entries.
+
+    Sort the *complete* canonical objects. No fields, duplicate entries or nested
+    sequence ordering are discarded. Unknown (None) stays distinct from empty.
+    Actual contents/revisions/status/metadata changes still invalidate a plan.
+    """
+    return digest(sorted(snaps, key=canonical) if type(snaps) is list else snaps)
+
+
 def file_hash(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -660,7 +670,7 @@ def make_plan(request, uid, host):
         blocked.append({"id": "batch", "reason": "Timeshift unavailable or unconfigured; snapshot required", "revert_mode": None})
     manifest = {"schema_version": 1, "mode": "selective_plan", "request": request, "uid": uid,
                 "catalog_hash": digest(catalog), "boot_id": host.boot(), "nvidia": gpu,
-                "package_inventory_hash": digest(inv.packages), "snap_inventory_hash": digest(inv.snaps),
+                "package_inventory_hash": digest(inv.packages), "snap_inventory_hash": snap_inventory_digest(inv.snaps),
                 "snapshot_required": snapshot_required, "snapshot_preflight": snapshot,
                 "operations": operations, "blocked": blocked, "executable": bool(operations) and not blocked}
     return {"manifest": manifest, "hash": digest(manifest)}

@@ -87,8 +87,8 @@ jobs:
           for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service; do
             test "$(systemctl is-enabled "$unit" || true)" = masked-runtime
           done
-          # The hosted image has no installed Snap inventory in the verified
-          # runner. If the image changes, require a refresh hold before tests.
+          # Hosted images vary (empty inventory or preinstalled snaps).
+          # When snapd is present, hold auto-refresh during these scenarios.
           if command -v snap >/dev/null && test -S /run/snapd.socket; then
             sudo snap refresh --hold
             snap changes
