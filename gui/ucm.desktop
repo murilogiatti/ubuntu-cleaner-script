@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ubuntu Cleaner & Maintainer
+Name[pt_BR]=Ubuntu Cleaner & Maintainer
+Comment=Audit and simulate selective system pruning
+Comment[pt_BR]=Audite e simule a poda seletiva do sistema
+Exec=/usr/local/bin/ucm-gui
+Icon=system-software-update
+Terminal=false
+Categories=System;Utility;
+StartupNotify=true

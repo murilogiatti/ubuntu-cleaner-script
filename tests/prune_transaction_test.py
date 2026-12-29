@@ -145,6 +145,34 @@ class TxTests(unittest.TestCase):
         self.h.inv.packages["ibus-pinyin"]=("2",1000)
         with self.assertRaisesRegex(tx.Refused,"no longer matches"):
             tx.verify_plan(p,self.uid,self.h)
+    def test_snap_inventory_order_only(self):
+        entries = [{"name": "snapd", "revision": "28332", "status": "active",
+                    "installed-size": 123, "links": {"contact": ["a", "b"]}},
+                   {"name": "core22", "revision": "3129", "status": "active",
+                    "installed-size": 456, "health": {"status": "okay"}}]
+        self.h.inv.snaps = copy.deepcopy(entries)
+        draft = self.plan("apt-cache", irreversible=True)
+        self.h.inv.snaps.reverse()
+        self.assertEqual(tx.verify_plan(draft, self.uid, self.h), draft["manifest"])
+        # The root HMAC seals exactly the same plan across harmless reordering.
+        key = b"x" * 32
+        sealed = tx.seal_plan(draft, self.uid, self.h, key, now=1000)
+        self.assertEqual(tx.verify_seal(sealed, self.uid, key, now=1001), draft)
+        self.assertNotEqual(tx.snap_inventory_digest(None), tx.snap_inventory_digest([]))
+        for changed in (
+                [entries[0]],
+                entries + [entries[1]],
+                [dict(entries[0], revision="28333"), entries[1]],
+                [dict(entries[0], status="disabled"), entries[1]],
+                [dict(entries[0], **{"installed-size": 999}), entries[1]],
+                [dict(entries[0], links={"contact": ["b", "a"]}), entries[1]],
+                [entries[0], dict(entries[1], health={"status": "error"})],
+                None):
+            with self.subTest(changed=changed):
+                self.h.inv.snaps = copy.deepcopy(changed)
+                with self.assertRaisesRegex(tx.Refused, "no longer matches"):
+                    tx.verify_plan(draft, self.uid, self.h)
+
     def test_snapshot_failure(self):
         p = self.plan("ibus-pinyin")
         self.h.fail="snapshot"

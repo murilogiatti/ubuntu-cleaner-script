@@ -75,6 +75,36 @@ def root_main(operation):
             tx.verify_seal(sealed, uid, tx.signing_key())
             tx.consume_seal(sealed, "f" * 32)  # controlled prior-use receipt
         print('{"consumed":true}')
+    elif operation == "diagnose":
+        data = json.load(sys.stdin)
+        draft = data["draft"]
+        uid = draft["manifest"]["uid"]
+        host = tx.Host()
+        with tx.exclusive():
+            fresh = tx.make_plan(draft["manifest"]["request"], uid, host)
+            inv = host.inventory(uid)
+        old, new = draft["manifest"], fresh["manifest"]
+        fields = sorted(k for k in old if old[k] != new.get(k))
+        snaps = inv.snaps
+        baseline = data["snaps"]
+        print(json.dumps({
+            "manifest_fields_changed": fields,
+            "draft_snap_hash": old["snap_inventory_hash"],
+            "fresh_snap_hash": new["snap_inventory_hash"],
+            "observed_snap_hash": tx.snap_inventory_digest(snaps),
+            "baseline_snap_hash": tx.snap_inventory_digest(baseline),
+            "observed_snap_raw_hash": tx.digest(snaps),
+            "baseline_snap_raw_hash": tx.digest(baseline),
+            "baseline_snap_order": [(x.get("name"), x.get("revision")) for x in baseline or []],
+            "observed_snap_order": [(x.get("name"), x.get("revision")) for x in snaps or []],
+            "snap_entries_equal_unordered": (type(baseline) is list and type(snaps) is list and
+                                             sorted(map(tx.canonical, baseline)) == sorted(map(tx.canonical, snaps))),
+            "snap_changed_keys": sorted({k for a in baseline or [] for b in snaps or []
+                                         if (a.get("name"), a.get("revision")) == (b.get("name"), b.get("revision"))
+                                         for k in set(a) | set(b) if a.get(k) != b.get(k)}),
+            "package_hash_changed": old["package_inventory_hash"] != new["package_inventory_hash"],
+            "operations_changed": old["operations"] != new["operations"],
+        }))
     elif operation == "desktop":
         # Adapter-level real file roundtrip on a synthetic, inert fixture.
         # NOT an apply/rollback batch and NOT proof of Timeshift recovery.
@@ -143,6 +173,8 @@ def assert_blocked(draft, reason):
 
 def assert_refused(token, expected):
     result = helper("apply", token, expected=1)
+    if expected not in result.get("error", "") and "plan" in token:
+        print("PLAN DIAGNOSTIC AT REFUSAL:", json.dumps(root_fixture("diagnose", {"draft": token["plan"], "snaps": None})), flush=True)
     assert expected in result.get("error", ""), result
     print(f"PASS: real helper refused {expected}")
 
@@ -187,6 +219,21 @@ def main():
         print("2. PASS: real audit 76 items, no NVIDIA hardware, cache confirmed green")
 
         green = plan(request("apt-cache", irrecoverable=True))
+        spec = importlib.util.spec_from_file_location("runner_diagnostic_tx", INSTALLED / "prune/transaction.py")
+        diagnostic_tx = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(diagnostic_tx)
+        baseline_snaps = diagnostic_tx.Host().inventory(os.getuid()).snaps
+        def diagnose(draft):
+            print("PLAN DIAGNOSTIC:", json.dumps(root_fixture("diagnose", {"draft": draft, "snaps": baseline_snaps})), flush=True)
+        diagnose(green)
+        def seal_fresh(draft):
+            # A failed root check remains a failed CI job. No retries or
+            # acceptance of a changed manifest; diagnostics identify the field.
+            try:
+                return helper("seal", draft)
+            except AssertionError:
+                diagnose(draft)
+                raise
         m = green["manifest"]
         assert m["executable"] and not m["snapshot_required"], m["blocked"]
         assert [o["id"] for o in m["operations"]] == ["apt-cache"]
@@ -211,9 +258,22 @@ def main():
         assert DESKTOP.read_bytes() == FIXTURE
         print("3. PASS: yellow/red/snapshot guards hit on real planner and seal")
 
+        # Demonstrate actual live-state invalidation deterministically with the
+        # synthetic archive, not a modified hash or mocked verifier.
+        original = destination.stat()
+        command(["sudo", "-n", "touch", "-m", "-d", f"@{original.st_mtime_ns // 1_000_000_000 + 10}", destination])
+        changed = plan(request("apt-cache", irrecoverable=True))
+        assert changed["manifest"]["operations"] != green["manifest"]["operations"]
+        assert changed["hash"] != green["hash"]
+        stale = helper("seal", green, expected=1)
+        assert "plan no longer matches live state" in stale.get("error", ""), stale
+        print("PASS: actual changed cache fixture invalidated old plan (operations metadata)")
+        assert destination.exists() and package_fingerprint() == before_packages
+
+        # Each independent scenario starts from its own fresh real simulation.
         # Plain digest forged by an unprivileged user does not authenticate a plan.
-        # Obtain the initial trusted seal, which lazily creates the root key.
-        token = helper("seal", green)
+        green = changed
+        token = seal_fresh(green)  # lazily creates the root key
         assert_refused(green, "root-authenticated seal required")
         altered = copy.deepcopy(token)
         altered["plan"]["manifest"]["request"]["irrecoverable"] = False
@@ -221,9 +281,14 @@ def main():
                                         ensure_ascii=True, sort_keys=True, separators=(",", ":"),
                                         allow_nan=False).encode()).hexdigest()
         assert_refused(altered, "MAC mismatch")
-        expired = root_fixture("expired", green)
+        expiry_draft = plan(request("apt-cache", irrecoverable=True))
+        try:
+            expired = root_fixture("expired", expiry_draft)
+        except AssertionError:
+            diagnose(expiry_draft)
+            raise
         assert_refused(expired, "authorization expired")
-        consumed = helper("seal", green)
+        consumed = seal_fresh(plan(request("apt-cache", irrecoverable=True)))
         assert root_fixture("consume", consumed)["consumed"]
         assert_refused(consumed, "authorization already consumed")
         assert destination.exists()
@@ -231,7 +296,14 @@ def main():
         assert command(["sudo", "-n", "find", RUNS, "-mindepth", "1", "-maxdepth", "1", "-type", "d"]).strip() == ""
         print("PASS: rejected requests created no execution record or mutation")
 
-        result = helper("apply", token)
+        final_draft = plan(request("apt-cache", irrecoverable=True))
+        assert {a["name"] for a in final_draft["manifest"]["operations"][0]["before"]} == expected_cache
+        token = seal_fresh(final_draft)
+        try:
+            result = helper("apply", token)
+        except AssertionError:
+            diagnose(final_draft)
+            raise
         assert result["status"] == "complete" and result["user_copy_written"], result
         run_id = result["run_id"]
         assert not set(p.name for p in ARCHIVES.glob("*.deb")) & expected_cache

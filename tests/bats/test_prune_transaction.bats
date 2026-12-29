@@ -19,6 +19,7 @@ check() {
 @test "1.11 exact APT rollback archive required" { check test_archive_required; }
 @test "1.11 unexpected apt dependencies refused" { check test_dependencies; }
 @test "1.11 hash rebuilt, tamper and stale state refused" { check test_hash_and_recompute; }
+@test "Snap inventory top-level ordering stable, real changes refused" { check test_snap_inventory_order_only; }
 @test "1.11 snapshot failure prevents first mutation" { check test_snapshot_failure; }
 @test "1.11 partial failure stops and reverses attempted steps" { check test_partial_rollback; }
 @test "1.11 cache never reported recoverable" { check test_irrecoverable_rollback; }

@@ -61,6 +61,40 @@ jobs:
             sudo systemctl disable --now ucm.timer || true
           fi
           sudo stat -c '%u:%g %a %n' /usr/local/lib/ucm/prune/helper.sh /var/lib/ucm/prune/runs
+      - name: Stabilize disposable VM package state (not UCM production behavior)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_OS" = Linux
+          # No automated APT job may start while a real cache plan is being
+          # checked. Stop timers first, wait for any in-flight job to finish,
+          # then mask the service units for this disposable VM only.
+          sudo systemctl mask --runtime --now apt-daily.timer apt-daily-upgrade.timer
+          for attempt in $(seq 1 60); do
+            active=false
+            for unit in apt-daily.service apt-daily-upgrade.service; do
+              case "$(systemctl show -p ActiveState --value "$unit")" in
+                active|activating|deactivating|reloading) active=true ;;
+              esac
+            done
+            if [ "$active" = false ]; then break; fi
+            sleep 2
+          done
+          test "$active" = false
+          sudo systemctl mask --runtime apt-daily.service apt-daily-upgrade.service
+          for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service; do
+            test "$(systemctl is-enabled "$unit" || true)" = masked-runtime
+          done
+          # Hosted images vary (empty inventory or preinstalled snaps).
+          # When snapd is present, hold auto-refresh during these scenarios.
+          if command -v snap >/dev/null && test -S /run/snapd.socket; then
+            sudo snap refresh --hold
+            snap changes
+            test -z "$(snap changes | awk 'NR > 1 && ($2 == "Doing" || $2 == "Undoing" || $2 == "Do") {print $1}')"
+          fi
+          echo 'CI only: automated package refresh paused; no production validation was changed.'
       - name: Exercise installed CLI and helper, real cache, controlled refusal fixtures
         shell: bash
         run: |
@@ -71,3 +105,20 @@ jobs:
           echo 'Real: installed CLI/helper under sudo, audit, plan, cache removal and irrecoverable rollback history, reversible file adapter.'
           echo 'Fixtures: expired/reused authorization, synthetic cache archive and autostart; sudo substitutes interactive Polkit.'
           echo 'Not covered: real Timeshift, NVIDIA hardware, complete systemd lifecycle, interactive pkexec, full reversible batch.'
+
+  gui-smoke:
+    name: GTK4 GUI / headless fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GUI test dependencies (runner only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11
+      - name: Render four pages with mocked transport
+        run: |
+          ADW_DEBUG_COLOR_SCHEME=prefer-light UCM_EXPECT_DARK=0 LANG=C.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
+          ADW_DEBUG_COLOR_SCHEME=prefer-dark UCM_EXPECT_DARK=1 LANGUAGE=pt_BR LANG=pt_BR.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
