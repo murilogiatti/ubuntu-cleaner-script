@@ -430,7 +430,18 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["mode"]=="
 echo "PASS: Installed wrapper (isolated prefix) resolves planner and emits valid read-only JSON"
 [[ -x "$MOCK_ROOT/usr/local/lib/ucm/lib/user_maint.sh" ]]
 
+[[ ! -e "$MOCK_ROOT/usr/local/bin/ucm-gui" ]]
+[[ ! -e "$MOCK_ROOT/usr/share/applications/org.giatti.UCM.desktop" ]]
+install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" --with-gui >/dev/null
+[[ -x "$MOCK_ROOT/usr/local/bin/ucm-gui" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/gui/app.py" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/gui/controller.py" ]]
+grep -Fx "Exec=/usr/local/bin/ucm-gui" "$MOCK_ROOT/usr/share/applications/org.giatti.UCM.desktop"
+install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" >/dev/null
+[[ -x "$MOCK_ROOT/usr/local/bin/ucm-gui" ]]
 uninstall_ucm "$MOCK_ROOT" >/dev/null
+[[ ! -e "$MOCK_ROOT/usr/local/bin/ucm-gui" ]]
+[[ ! -e "$MOCK_ROOT/usr/share/applications/org.giatti.UCM.desktop" ]]
 [[ ! -e "$MOCK_ROOT/usr/share/polkit-1/actions/org.giatti.ucm.prune.policy" ]]
 [[ ! -e "$MOCK_ROOT/usr/local/sbin/ucm.sh" ]]
 [[ ! -e "$MOCK_ROOT/usr/local/lib/ucm" ]]

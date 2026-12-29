@@ -71,3 +71,20 @@ jobs:
           echo 'Real: installed CLI/helper under sudo, audit, plan, cache removal and irrecoverable rollback history, reversible file adapter.'
           echo 'Fixtures: expired/reused authorization, synthetic cache archive and autostart; sudo substitutes interactive Polkit.'
           echo 'Not covered: real Timeshift, NVIDIA hardware, complete systemd lifecycle, interactive pkexec, full reversible batch.'
+
+  gui-smoke:
+    name: GTK4 GUI / headless fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GUI test dependencies (runner only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11
+      - name: Render four pages with mocked transport
+        run: |
+          LANG=C.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
+          UCM_SMOKE_DARK=1 LANGUAGE=pt_BR LANG=pt_BR.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py

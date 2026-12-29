@@ -4,13 +4,15 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="1.11.0"
+UCM_VERSION="2.0.0"
 export UCM_VERSION
 
 # Default installation paths (fixed relative to root_prefix in install/uninstall).
 UCM_LIB_REL="usr/local/lib/ucm"
 UCM_BIN_REL="usr/local/sbin/ucm.sh"
 UCM_POLICY_REL="usr/share/polkit-1/actions/org.giatti.ucm.prune.policy"
+UCM_GUI_BIN_REL="usr/local/bin/ucm-gui"
+UCM_GUI_DESKTOP_REL="usr/share/applications/org.giatti.UCM.desktop"
 UCM_CRON_REL="etc/cron.weekly/ucm"
 UCM_LEGACY_CRON_REL="etc/cron.weekly/manutencao-semanal"
 UCM_LOGROTATE_REL="etc/logrotate.d/ucm"
@@ -560,7 +562,7 @@ _validate_install_tree() {
         fi
     fi
     local rel
-    for rel in "var/lib/ucm" "var/lib/ucm/prune" "var/lib/ucm/prune/runs" "var/lib/ucm/prune/used-authorizations" "$UCM_LIB_REL/lib/prune_ops.sh" "$UCM_LIB_REL/lib/prune_audit.sh" "$UCM_LIB_REL/lib/gpu_health.sh" "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
+    for rel in "var/lib/ucm" "var/lib/ucm/prune" "var/lib/ucm/prune/runs" "var/lib/ucm/prune/used-authorizations" "$UCM_LIB_REL/lib/prune_ops.sh" "$UCM_LIB_REL/lib/prune_audit.sh" "$UCM_LIB_REL/lib/gpu_health.sh" "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/gui" "$UCM_LIB_REL/gui/app.py" "$UCM_LIB_REL/gui/controller.py" "$UCM_GUI_BIN_REL" "$UCM_GUI_DESKTOP_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
         local full="${root_prefix}/${rel}"
         if [[ -L "$full" ]] || path_has_symlink_component "$full" "$stop_at"; then
             echo "Error: installation path '$full' contains a symlink component." >&2
@@ -589,6 +591,25 @@ install_ucm() {
     local logrotate_path="${root_prefix}/${UCM_LOGROTATE_REL}"
     local systemd_dir="${root_prefix}/${UCM_SYSTEMD_REL}"
 
+    # GUI is opt-in on a new install; preserve an existing GUI on upgrades.
+    local gui=false
+    if [[ "${3:-}" == --with-gui || -f "$root_prefix/$UCM_GUI_DESKTOP_REL" ]]; then
+        gui=true
+        if [[ -z "$root_prefix" ]]; then
+            local package
+            for package in python3-gi gir1.2-gtk-4.0 gir1.2-adw-1; do
+                if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" != "install ok installed" ]]; then
+                    echo "GUI dependency missing: $package. Install dependencies explicitly, then retry with --with-gui." >&2
+                    return 1
+                fi
+            done
+            if ! /usr/bin/python3 -I -B -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1"); from gi.repository import Gtk, Adw' ; then
+                echo "GTK4/libadwaita could not be loaded; GUI not installed." >&2
+                return 1
+            fi
+        fi
+    fi
+
     # Production destinations must already be trusted, or not yet exist.
     # Test prefixes are isolated fixtures; never chown outside a real install.
     local -a ownership=()
@@ -596,7 +617,11 @@ install_ucm() {
     if [[ -z "$root_prefix" ]]; then
         [[ "$EUID" -eq 0 ]] || return 1
         ownership=(-o root -g root)
-        for target in / /usr /usr/local /usr/local/lib "$lib_dir" "$lib_dir/lib" "$lib_dir/prune" \
+        local -a gui_targets=()
+        if [[ "$gui" == true ]]; then
+            gui_targets=(/usr/local/bin /usr/share/applications "$lib_dir/gui")
+        fi
+        for target in / /usr /usr/local /usr/local/lib "$lib_dir" "$lib_dir/lib" "$lib_dir/prune" "${gui_targets[@]}" \
             /usr/share /usr/share/polkit-1 /usr/share/polkit-1/actions /var /var/lib \
             /var/lib/ucm /var/lib/ucm/prune /var/lib/ucm/prune/runs /var/lib/ucm/prune/used-authorizations; do
             [[ ! -L "$target" ]] || return 1
@@ -625,6 +650,12 @@ install_ucm() {
     install -m 755 "${ownership[@]}" "$project_dir/prune/helper.sh" "$lib_dir/prune/helper.sh" || return 1
     install -d "${ownership[@]}" -m 755 "$root_prefix/usr/share/polkit-1/actions" || return 1
     install -m 644 "${ownership[@]}" "$project_dir/polkit/org.giatti.ucm.prune.policy" "$root_prefix/$UCM_POLICY_REL" || return 1
+    if [[ "$gui" == true ]]; then
+        install -d "${ownership[@]}" -m 755 "$lib_dir/gui" "$root_prefix/usr/local/bin" "$root_prefix/usr/share/applications" || return 1
+        install -m 644 "${ownership[@]}" "$project_dir/gui/app.py" "$project_dir/gui/controller.py" "$lib_dir/gui/" || return 1
+        install -m 755 "${ownership[@]}" "$project_dir/gui/ucm-gui" "$root_prefix/$UCM_GUI_BIN_REL" || return 1
+        install -m 644 "${ownership[@]}" "$project_dir/gui/ucm.desktop" "$root_prefix/$UCM_GUI_DESKTOP_REL" || return 1
+    fi
     if [[ -f "$lib_dir/lib/user_maint.sh" ]]; then
         chmod 755 "$lib_dir/lib/user_maint.sh"
     fi
@@ -716,7 +747,7 @@ uninstall_ucm() {
         systemctl daemon-reload 2>/dev/null || true
     fi
 
-    rm -f "$cron_path" "$legacy_cron" "$bin_path" "$logrotate_path" "$root_prefix/$UCM_POLICY_REL"
+    rm -f "$cron_path" "$legacy_cron" "$bin_path" "$logrotate_path" "$root_prefix/$UCM_POLICY_REL" "$root_prefix/$UCM_GUI_BIN_REL" "$root_prefix/$UCM_GUI_DESKTOP_REL"
     if [[ -f "$default_log" && ! -L "$default_log" ]]; then
         rm -f "$default_log" 2>/dev/null || true
     fi
