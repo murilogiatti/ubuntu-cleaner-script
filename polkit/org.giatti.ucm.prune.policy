@@ -9,6 +9,8 @@
     <defaults>
       <allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active>
     </defaults>
+    <!-- Intentionally omit org.freedesktop.policykit.exec.allow_gui.
+         pkexec enables GUI environment forwarding for ANY nonempty value, even "false". -->
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/ucm/prune/helper.sh</annotate>
   </action>
 </policyconfig>

@@ -54,6 +54,11 @@ check() {
     run python3 -c 'import xml.etree.ElementTree as E,sys; d=E.parse(sys.argv[1]).find(".//defaults"); assert [d.find(k).text for k in ("allow_any","allow_inactive","allow_active")]==["no","no","auth_admin"]' "$ROOT/polkit/org.giatti.ucm.prune.policy"
     [ "$status" -eq 0 ]
 }
+@test "1.11 Polkit does not enable GUI environment forwarding" {
+    # pkexec treats any nonempty allow_gui annotation, including "false", as enabled.
+    run python3 -c 'import xml.etree.ElementTree as E,sys; root=E.parse(sys.argv[1]); assert not any(a.get("key") == "org.freedesktop.policykit.exec.allow_gui" for a in root.iter("annotate"))' "$ROOT/polkit/org.giatti.ucm.prune.policy"
+    [ "$status" -eq 0 ]
+}
 @test "1.11 command dispatch rejects options and injection without touching system" {
     run bash "$ROOT/lib/prune_ops.sh" apt-sim '--purge'
     [ "$status" -eq 2 ]
