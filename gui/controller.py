@@ -96,7 +96,7 @@ def valid_record(value):
 def rollback_available(record):
     return (valid_record(record) and record["status"] in
             {"complete", "failed", "rollback_failed", "rollback_in_progress", "preparing"}
-            and any(s.get("revert_mode") in {"snapshot_restore", "reinstall_pkg", "reenable_unit"}
+            and any(s.get("revert_mode") in {"snapshot_restore", "restore_desktop_entry", "reinstall_pkg", "reenable_unit"}
                     and s.get("rollback") != "restored" for s in record["steps"]))
 
 
@@ -111,6 +111,8 @@ class Controller:
         self.confirm = set()
         self.evidence = {}
         self.irrecoverable = False
+        self.without_snapshot = False
+        self.unverified_packages = set()
         self.plan_data = None
         self.generation = 0
 
@@ -126,6 +128,8 @@ class Controller:
         self.items, self.gpu = {}, {}
         self.selected, self.confirm, self.evidence = set(), set(), {}
         self.irrecoverable = False
+        self.without_snapshot = False
+        self.unverified_packages = set()
         self.invalidate()
 
     def accept_audit(self, audit):
@@ -169,6 +173,7 @@ class Controller:
             self.selected.discard(key)
             self.confirm.discard(key)
             self.evidence.pop(key, None)
+            self.unverified_packages.discard(key)
             if key == "apt-cache":
                 self.irrecoverable = False
         self.invalidate()
@@ -195,11 +200,25 @@ class Controller:
         self.irrecoverable = bool(active)
         self.invalidate()
 
+    def snapshot_consent(self, active):
+        self.without_snapshot = bool(active)
+        self.invalidate()
+
+    def package_risk_consent(self, key, active):
+        require(key in self.selected and self.rules[key].get("action") == "package" and key != "kernel-excess", "Select eligible package first")
+        if active:
+            self.unverified_packages.add(key)
+        else:
+            self.unverified_packages.discard(key)
+        self.invalidate()
+
     def request(self):
         require(not self.gpu_blocked and self.selected, "Audit must permit a nonempty selection")
         require(all(self.selectable(k) for k in self.selected), "Selection no longer allowed")
         return {"ids": sorted(self.selected), "confirm": sorted(self.confirm & self.selected),
-                "irrecoverable": self.irrecoverable, "evidence": {k: v for k, v in self.evidence.items() if k in self.selected}}
+                "irrecoverable": self.irrecoverable, "evidence": {k: v for k, v in self.evidence.items() if k in self.selected},
+                "snapshot_mode": "without" if self.without_snapshot else "create",
+                "allow_unverified_packages": sorted(self.unverified_packages & self.selected)}
 
     def simulate(self):
         request = self.request()

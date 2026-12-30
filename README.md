@@ -7,20 +7,20 @@
 <a name="english"></a>
 ## Features (English)
 
-A modular, hardened system maintenance, preventive diagnostics, and cache cleanup tool for Ubuntu and Debian-based systems (**v2.1.0**). It combines system-level package/log maintenance with process-aware user-level cache cleanup, keeping higher-impact operations strictly opt-in.
+A modular, hardened system maintenance, preventive diagnostics, and cache cleanup tool for Ubuntu and Debian-based systems (**v2.2.0**). It combines system-level package/log maintenance with process-aware user-level cache cleanup, keeping higher-impact operations strictly opt-in.
 
-### Optional graphical interface (2.1)
+### Optional graphical interface (2.2)
 
 GTK4 + libadwaita, system light/dark, English and Brazilian Portuguese interface. Health, catalogue selection, mandatory backend simulation and sanitized run history, plus conventional maintenance with category selection, dry-run, authenticated execution, timer status and live log. Run `sudo ./install.sh --with-gui`; the installer detects `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` and offers to install only missing packages and required dependencies after an explicit interactive confirmation. If none are missing, APT is not invoked. The default new installation remains CLI-only. The desktop launcher never runs as root. From a source checkout, `./gui/ucm-gui` permits audit and preview only; `./gui/ucm-gui --check-launcher` checks the selected path without opening the GUI. See [GUI guide](docs/GUI.md).
 
 ### Selective pruning backend (1.11)
 
-Run `./ucm.sh --json-audit` as a normal user (Python 3 required). It reports inventory, conditional risk and NVIDIA health; it never executes pruning. New standalone --prune-plan simulates an explicit selection; the protected Polkit helper authenticates and seals the matching plan before apply, requiring a fresh administrator authorization, verified inverse, snapshot (except explicitly irrecoverable APT cache), and fresh checks. See [PRUNING.md](docs/PRUNING.md). Existing maintenance and the weekly timer are unchanged.
+Run `./ucm.sh --json-audit` as a normal user (Python 3 required). It reports inventory, conditional risk and NVIDIA health; it never executes pruning. New standalone --prune-plan simulates an explicit selection; the protected Polkit helper authenticates and seals the matching plan before apply, requiring fresh administrator authorization and fresh checks. Timeshift is recommended; proceeding without a snapshot needs separate explicit risk consent. Package-specific consent is also required if an exact verified rollback archive is unavailable (never for kernels); the manifest then reports no verified reinstall. See [PRUNING.md](docs/PRUNING.md). Existing maintenance and the weekly timer are unchanged.
 
 ### 1.11 hosted VM acceptance
-GitHub Actions runs a separate, disposable Ubuntu VM integration job: installation, normal-user audit/plan, actual root-protected helper through runner sudo, refusal tests, real APT archive removal and an honest irrecoverable rollback record, root/user history integrity, and a reversible synthetic autostart file adapter roundtrip. The hosted image’s writable Polkit parent directories are hardened non-recursively in the disposable VM before install; the production installer remains fail-closed. No maintenance timer is executed. Root test fixtures create an expired seal and a prior-use nonce receipt; sudo substitutes interactive Polkit. Full reversible batch with real Timeshift, NVIDIA hardware, complete systemd lifecycle and interactive pkexec remain separate acceptance gates. Unit/Bats mocks are not hardware/desktop validation. Do not run the hosted-VM harness on a workstation.
+GitHub Actions runs a separate, disposable Ubuntu VM integration job: installation, normal-user audit/plan, actual root-protected helper through runner sudo, refusal tests, real APT archive removal and an honest irrecoverable rollback record, root/user history integrity, and a reversible synthetic autostart file adapter roundtrip and an explicit no-snapshot helper roundtrip on the same inert fixture. The hosted image’s writable Polkit parent directories are hardened non-recursively in the disposable VM before install; the production installer remains fail-closed. No maintenance timer is executed. Root test fixtures create an expired seal and a prior-use nonce receipt; sudo substitutes interactive Polkit. Full reversible batch with real Timeshift, NVIDIA hardware, complete systemd lifecycle and interactive pkexec remain separate acceptance gates. Unit/Bats mocks are not hardware/desktop validation. Do not run the hosted-VM harness on a workstation.
 
-### Architecture & Safety (v2.1.0)
+### Architecture & Safety (v2.2.0)
 - **Batched I/O Cleanup (`-xdev`):** Filters existing non-symlink cache directories confined under the target base and executes `find ... -xdev -mindepth 1 -delete` per module without crossing mount points.
 - **Process-Aware Guards (Fail-Closed):** Skips running browsers, Electron IDEs/agents (VS Code, VSCodium, Cursor, Codex, Antigravity, Hydra Launcher), Steam, and running Flatpak apps (`flatpak ps`), failing closed if process inspection is unavailable.
 - **Single User-Session Execution (No Shell Interpolation):** Runs user-level tasks via the fixed `lib/user_maint.sh` entry point with positional arguments (`runuser`/`su`), strictly refusing `root` (UID 0).
@@ -104,19 +104,19 @@ GitHub Actions runs a separate, disposable Ubuntu VM integration job: installati
 <a name="português"></a>
 ## Funcionalidades (Português)
 
-Ferramenta modular e endurecida de manutenção, diagnósticos preventivos e limpeza de caches para Ubuntu e sistemas baseados em Debian (**v2.1.0**), mantendo operações de maior impacto estritamente sob *opt-in*.
+Ferramenta modular e endurecida de manutenção, diagnósticos preventivos e limpeza de caches para Ubuntu e sistemas baseados em Debian (**v2.2.0**), mantendo operações de maior impacto estritamente sob *opt-in*.
 
-### Interface gráfica opcional (2.1)
+### Interface gráfica opcional (2.2)
 
 GTK4 + libadwaita, tema claro/escuro do sistema, interface em inglês e português brasileiro. Saúde, seleção, simulação obrigatória e histórico sanitizado, além da manutenção convencional com etapas selecionáveis, prévia, execução autenticada, estado do timer e log ao vivo. Execute `sudo ./install.sh --with-gui`; o instalador detecta `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` e oferece instalar apenas os pacotes faltantes e dependências necessárias após confirmação interativa explícita. Se todos estiverem presentes, não chama APT. A primeira instalação padrão continua somente CLI. O atalho gráfico não roda como root. Na cópia de desenvolvimento, `./gui/ucm-gui` permite apenas auditoria e prévia; `./gui/ucm-gui --check-launcher` verifica o caminho selecionado sem abrir a GUI. Veja [guia da GUI](docs/GUI.md).
 
 ### Backend de poda seletiva (1.11)
 
-Execute `./ucm.sh --json-audit` como usuário normal (Python 3 necessário). Relata inventário, risco condicional e saúde NVIDIA, sem executar poda. O novo --prune-plan simula seleção explícita; o helper Polkit protegido autentica e sela o plano antes da execução, exigindo nova autorização administrativa, inversa verificável, snapshot (exceto cache APT explicitamente irrecuperável) e nova validação. Veja [PRUNING.md](docs/PRUNING.md). A manutenção e o timer semanal continuam iguais.
+Execute `./ucm.sh --json-audit` como usuário normal (Python 3 necessário). Relata inventário, risco condicional e saúde NVIDIA, sem executar poda. O novo --prune-plan simula seleção explícita; o helper Polkit protegido autentica e sela o plano antes da execução, exigindo nova autorização administrativa e nova validação. Timeshift é recomendado, mas pode ser dispensado com consentimento explícito separado. Pacote sem arquivo exato para reinstalação exige consentimento específico (não vale para kernels), e fica sem reversão verificável. Veja [PRUNING.md](docs/PRUNING.md). A manutenção e o timer semanal continuam iguais.
 
-**Homologação em VM descartável:** job próprio do GitHub Actions instala o sistema, testa auditoria e planejamento sem root, helper real via sudo, recusas, exclusão real de arquivos do cache APT, histórico e reversão corretamente irrecuperável; testa também a restauração do arquivo de autostart sintético pelo adaptador. Selos expirados/nonce pré-consumido são fixtures controladas; sudo substitui autenticação interativa. Timeshift real, GPU NVIDIA, ciclo completo systemd, pkexec interativo e lote integralmente reversível permanecem fora dessa homologação. Não execute o harness em uma estação de trabalho.
+**Homologação em VM descartável:** job próprio do GitHub Actions instala o sistema, testa auditoria e planejamento sem root, helper real via sudo, recusas, exclusão real de arquivos do cache APT, histórico e reversão corretamente irrecuperável; testa também a restauração de autostart sintético pelo adaptador e pelo helper com consentimento sem snapshot. Selos expirados/nonce pré-consumido são fixtures controladas; sudo substitui autenticação interativa. Timeshift real, GPU NVIDIA, ciclo completo systemd, pkexec interativo e lote integralmente reversível permanecem fora dessa homologação. Não execute o harness em uma estação de trabalho.
 
-### Arquitetura & Segurança (v2.1.0)
+### Arquitetura & Segurança (v2.2.0)
 - **Limpeza em Lote (`-xdev`):** Filtra diretórios existentes sem symlinks confinados sob o diretório base e executa `find ... -xdev -mindepth 1 -delete` sem cruzar pontos de montagem.
 - **Guarda de Processos (*Fail-Closed*):** Pula navegadores, apps Electron (VS Code, VSCodium, Cursor, Codex, Antigravity, Hydra Launcher), Steam e apps Flatpak (`flatpak ps`) que estejam abertos.
 - **Sessão Única de Usuário (Sem Interpolação):** Executa a manutenção pessoal via `lib/user_maint.sh` com argumentos posicionais (`runuser`/`su`), recusando `root` (UID 0).
@@ -137,3 +137,5 @@ Execute `./ucm.sh --json-audit` como usuário normal (Python 3 necessário). Rel
 ## Licença / License
 
 MIT License.
+
+See [2.2 cleanup research and design choices](docs/RESEARCH-2.2.md). / Veja a [pesquisa e decisões de limpeza da 2.2](docs/RESEARCH-2.2.md).

@@ -207,6 +207,50 @@
       ]
     },
     {
+      "id": "snap-firefox-browser-cache",
+      "label": "Firefox Snap volatile browser cache",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Inspect volatile browser caches only; use user maintenance with the browser closed.",
+      "execution_limit": "Review only in selective pruning; handled by ordinary user maintenance with path and process guards.",
+      "probes": [
+        {"kind": "path", "pattern": "~/snap/firefox/common/.cache/mozilla/firefox/*/cache2"},
+        {"kind": "path", "pattern": "~/snap/firefox/common/.cache/mozilla/firefox/*/startupCache"}
+      ]
+    },
+    {
+      "id": "snap-chromium-browser-cache",
+      "label": "Chromium Snap volatile browser cache",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Inspect volatile browser caches only; use user maintenance with the browser closed.",
+      "execution_limit": "Review only in selective pruning; handled by ordinary user maintenance with path and process guards.",
+      "probes": [
+        {"kind": "path", "pattern": "~/snap/chromium/common/.cache/chromium/*/Cache"},
+        {"kind": "path", "pattern": "~/snap/chromium/common/.cache/chromium/*/Code Cache"},
+        {"kind": "path", "pattern": "~/snap/chromium/common/.cache/chromium/*/GPUCache"},
+        {"kind": "path", "pattern": "~/snap/chromium/common/.cache/chromium/*/DawnWebGPUCache"},
+        {"kind": "path", "pattern": "~/snap/chromium/common/.cache/chromium/*/DawnGraphiteCache"},
+        {"kind": "path", "pattern": "~/snap/chromium/common/.cache/chromium/*/component_crx_cache"}
+      ]
+    },
+    {
+      "id": "snap-brave-browser-cache",
+      "label": "Brave Snap volatile browser cache",
+      "risk": "yellow",
+      "operation": "review",
+      "condition": "Inspect volatile browser caches only; use user maintenance with the browser closed.",
+      "execution_limit": "Review only in selective pruning; handled by ordinary user maintenance with path and process guards.",
+      "probes": [
+        {"kind": "path", "pattern": "~/snap/brave/common/.cache/BraveSoftware/Brave-Browser/*/Cache"},
+        {"kind": "path", "pattern": "~/snap/brave/common/.cache/BraveSoftware/Brave-Browser/*/Code Cache"},
+        {"kind": "path", "pattern": "~/snap/brave/common/.cache/BraveSoftware/Brave-Browser/*/GPUCache"},
+        {"kind": "path", "pattern": "~/snap/brave/common/.cache/BraveSoftware/Brave-Browser/*/DawnWebGPUCache"},
+        {"kind": "path", "pattern": "~/snap/brave/common/.cache/BraveSoftware/Brave-Browser/*/DawnGraphiteCache"},
+        {"kind": "path", "pattern": "~/snap/brave/common/.cache/BraveSoftware/Brave-Browser/*/component_crx_cache"}
+      ]
+    },
+    {
       "id": "user-cache",
       "execution_limit": "No narrowly verified disposable-file action in this release.",
       "label": "User cache",

@@ -260,7 +260,11 @@ class Host:
         # Bind the rollback archive to installed architecture as well as exact version.
         arch = self.op("package-arch", name).strip()
         require(re.fullmatch(r"[a-z0-9-]+", arch), "installed architecture not verified")
-        meta = self.op("apt-metadata", name)
+        # Missing metadata/archive is recorded honestly; do not fetch or substitute a version.
+        try:
+            meta = self.op("apt-metadata", name)
+        except Refused:
+            meta = ""
         allowed_hashes = {x.get("SHA256") for x in apt_sections(meta)
                           if x.get("Package") == base and x.get("Version") == version and x.get("Architecture") == arch}
         artifact = None
@@ -276,7 +280,6 @@ class Host:
                     break
             except (OSError, Refused):
                 continue
-        require(artifact is not None, "exact local APT archive with repository SHA256 unavailable")
         return {"name": name, "version": version, "manual": bool(aliases & manual),
                 "units": units, "artifact": artifact, "removed": removed, "size_bytes": size}
 
@@ -563,7 +566,9 @@ class Host:
         elif operation["kind"] == "unit":
             self.restore_units(before)
         elif operation["kind"] == "autostart":
-            # Original copied in root-only manifest, independently verified in snapshot at apply time.
+            # Original bytes were sealed and persisted in the root-only manifest.
+            original = base64.b64decode(before["original"], validate=True)
+            require(hashlib.sha256(original).hexdigest() == before["sha256"], "desktop inverse SHA mismatch")
             self.replace_autostart(before, restore=True)
         else:
             raise Refused("no audited inverse")
@@ -571,18 +576,27 @@ class Host:
 
 
 def validate_request(request):
-    require(type(request) is dict and set(request) == {"ids", "confirm", "irrecoverable", "evidence"},
-            "request must contain ids, confirm, irrecoverable, evidence")
-    for k in ("ids", "confirm"):
+    legacy = {"ids", "confirm", "irrecoverable", "evidence"}
+    optional = {"snapshot_mode", "allow_unverified_packages"}
+    require(type(request) is dict and set(request) in (legacy, legacy | optional),
+            "request must contain ids, confirm, irrecoverable, evidence and optionally snapshot_mode and allow_unverified_packages")
+    max_ids = len(planner.load_catalog()["items"])
+    for k in ("ids", "confirm", *(["allow_unverified_packages"] if "snapshot_mode" in request else [])):
         v = request[k]
-        require(type(v) is list and len(v) <= 76 and all(type(x) is str and re.fullmatch(r"[a-z0-9-]+", x) for x in v)
+        require(type(v) is list and len(v) <= max_ids and all(type(x) is str and re.fullmatch(r"[a-z0-9-]+", x) for x in v)
                 and len(set(v)) == len(v), "invalid or duplicated selection")
     require(bool(request["ids"]) and set(request["confirm"]) <= set(request["ids"]), "invalid confirmation")
     require(type(request["irrecoverable"]) is bool and type(request["evidence"]) is dict, "invalid evidence")
+    if "snapshot_mode" in request:
+        require(request["snapshot_mode"] in ("create", "without"), "invalid snapshot mode")
+        require(set(request["allow_unverified_packages"]) <= set(request["ids"]), "invalid package risk confirmation")
     for k, v in request["evidence"].items():
         # An explicit operator attestation is NOT machine proof. Never promotes to green alone.
         require(k in request["ids"] and type(v) is str and 1 <= len(v) <= 500, "invalid evidence")
-    return {**request, "ids": sorted(request["ids"]), "confirm": sorted(request["confirm"])}
+    normalized = {**request, "ids": sorted(request["ids"]), "confirm": sorted(request["confirm"])}
+    if "snapshot_mode" in request:
+        normalized["allow_unverified_packages"] = sorted(request["allow_unverified_packages"])
+    return normalized
 
 
 def make_plan(request, uid, host):
@@ -590,6 +604,8 @@ def make_plan(request, uid, host):
     catalog = planner.load_catalog()["items"]
     byid = {i["id"]: i for i in catalog}
     require(set(request["ids"]) <= byid.keys(), "ID outside catalogue allowlist")
+    require(all(byid[k].get("action") == "package" and k != "kernel-excess" for k in request.get("allow_unverified_packages", [])),
+            "unverified package confirmation must identify an eligible non-kernel package")
     inv = host.inventory(uid)
     gpu = host.gpu()
     operations, blocked = [], []
@@ -627,7 +643,15 @@ def make_plan(request, uid, host):
                         require(not any(p["kind"] == "package" and planner.fnmatch.fnmatchcase(name.split(":")[0], p["pattern"])
                                         for p in red["probes"]), "package overlaps red protection")
                 original = host.package_state(name, inv)
-                revert, estimated = "reinstall_pkg", original["size_bytes"]
+                if original["artifact"] is None:
+                    # Kernels retain the stronger inverse safeguard even with consent.
+                    require(key != "kernel-excess", "exact local APT archive required for kernel")
+                    require(key in request.get("allow_unverified_packages", []),
+                            "exact local APT archive unavailable; explicit package-specific irreversible consent required")
+                    revert = "none_irrecoverable"
+                else:
+                    revert = "reinstall_pkg"
+                estimated = original["size_bytes"]
             elif action in ("unit", "reporting_units"):
                 require(bool(request["evidence"].get(key)), "explicit optional-service evidence required")
                 original = host.unit_states({p["pattern"] for p in item["probes"] if p["kind"] == "unit"})
@@ -644,7 +668,8 @@ def make_plan(request, uid, host):
                 require(len(names) == 1 and Path(names[0]).parent == Path("/etc/xdg/autostart"),
                         "user override or multiple desktop entries: no audited inverse")
                 original = host.autostart_state(Path(names[0]))
-                revert, estimated = "snapshot_restore", 0
+                revert = "restore_desktop_entry" if "snapshot_mode" in request else "snapshot_restore"
+                estimated = 0
             elif action == "apt_cache":
                 require(request["irrecoverable"], "cache deletion requires explicit irrecoverable authorization")
                 original = host.cache()
@@ -665,14 +690,19 @@ def make_plan(request, uid, host):
                   o["before"] if o["kind"] == "unit" else {})]
     if len(set(unit_names)) != len(unit_names):
         blocked.append({"id": "batch", "reason": "overlapping units", "revert_mode": None})
-    snapshot_required = any(o["revert_mode"] != "none_irrecoverable" for o in operations)
+    # Existing clients retain the old fail-closed default. Explicit omission is
+    # part of the signed request; an attempted snapshot failure never downgrades.
+    snapshot_recommended = any(o["kind"] != "apt_cache" for o in operations)
+    snapshot_required = snapshot_recommended and request.get("snapshot_mode", "create") == "create"
     snapshot = host.snapshot_status()
     if snapshot_required and not (snapshot["available"] and snapshot["configured"]):
-        blocked.append({"id": "batch", "reason": "Timeshift unavailable or unconfigured; snapshot required", "revert_mode": None})
+        blocked.append({"id": "batch", "reason": "Timeshift unavailable or unconfigured; choose explicit no-snapshot consent or configure Timeshift", "revert_mode": None})
     manifest = {"schema_version": 1, "mode": "selective_plan", "request": request, "uid": uid,
                 "catalog_hash": digest(catalog), "boot_id": host.boot(), "nvidia": gpu,
                 "package_inventory_hash": digest(inv.packages), "snap_inventory_hash": snap_inventory_digest(inv.snaps),
                 "snapshot_required": snapshot_required, "snapshot_preflight": snapshot,
+                "snapshot_recommended": snapshot_recommended,
+                "without_snapshot_consented": snapshot_recommended and request.get("snapshot_mode") == "without",
                 "operations": operations, "blocked": blocked, "executable": bool(operations) and not blocked}
     return {"manifest": manifest, "hash": digest(manifest)}
 
@@ -728,7 +758,7 @@ def execute_plan(plan, uid, host, folder, sealed=None):
     save_record(folder, record)
     try:
         for op in m["operations"]:
-            if op["kind"] == "package":
+            if op["kind"] == "package" and op["revert_mode"] == "reinstall_pkg":
                 host.stage_archive(op, folder)
         if m["snapshot_required"]:
             record["snapshot"] = host.create_snapshot(folder.name)

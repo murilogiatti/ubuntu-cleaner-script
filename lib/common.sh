@@ -4,7 +4,7 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="2.1.0"
+UCM_VERSION="2.2.0"
 export UCM_VERSION
 
 # Default installation paths (fixed relative to root_prefix in install/uninstall).

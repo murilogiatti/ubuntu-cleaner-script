@@ -309,7 +309,7 @@ def verify_item(item, inventory, result):
             if code == 0 and out.strip() == "physical":
                 result["verification_evidence"] = "physical host, no SPICE virtio channel"
                 result.update(condition_verified=True, effective_risk="green")
-                # Explicit non-use evidence and APT inverse are still required in plan.
+                # Explicit non-use evidence and verified inverse or package-specific risk consent are required in plan.
         if item["id"] == "hunspell-pt-pt":
             result["verification_evidence"] = {"pt_br_installed": inventory.packages is not None and "hunspell-pt-br" in inventory.packages}
         if item["id"].startswith("ibus-"):

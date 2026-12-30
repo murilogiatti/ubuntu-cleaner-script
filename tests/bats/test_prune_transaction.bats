@@ -90,3 +90,8 @@ check() {
     run bash "$ROOT/prune/helper.sh" maintenance
     [ "$status" -eq 77 ]
 }
+
+@test "2.2 explicit no-snapshot consent permits verified inverse" { check test_optional_snapshot_reversible_package; }
+@test "2.2 missing package archive needs specific consent and never claims reversal" { check test_package_without_archive_specific_consent; }
+@test "2.2 signed risk choices preserve red and review-only guards" { check test_risk_choices_are_validated_and_sealed; }
+@test "2.2 kernel exact inverse never optional" { check test_kernel_inverse_never_optional; }

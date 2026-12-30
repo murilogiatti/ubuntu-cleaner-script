@@ -1,13 +1,13 @@
-# UCM 2.1 — optional GUI / interface opcional
+# UCM 2.2 — optional GUI / interface opcional
 
 Dependencies: system Python 3, `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`. Review and run `sudo ./install.sh --with-gui` only when ready to deploy. The installer checks all three packages and imports GTK/Adw; it invokes APT only for missing packages, after a positive interactive confirmation (no noninteractive install), with --no-install-recommends and --no-remove. Refusal or a failed dependency check aborts before writing UCM files. Default fresh install is CLI-only; an existing GUI is preserved on upgrade. Uninstall removes its launcher and desktop entry, retaining protected pruning history and keys.
 
 Start **Ubuntu Cleaner & Maintainer** from the applications menu (never sudo), or `ucm-gui`. A checkout launched as normal user with `./gui/ucm-gui` can audit, simulate pruning and preview conventional maintenance but cannot authorize or execute. The GUI uses the system color scheme, English/pt-BR based on process locale, and translates catalogue conditions and common backend messages in pt-BR, retaining untranslated technical evidence verbatim.
 
 1. **Health / Saúde**: read-only audit and NVIDIA gate. A failed audit invalidates selection and all plans.
-2. **Selection / Seleção**: confirmed executable green items start checked; other items are off. Red, review-only, unsupported Snap, absent and indeterminate items are shown but cannot be selected. Yellow confirmation and non-use testimony are explicit per item; cache deletion requires its own irreversible consent. No attestation is inferred.
-3. **Simulation / Simulação**: submit the catalogue IDs to the existing unprivileged CLI. Show estimated sizes, affected dependencies/units, snapshot preflight, blocking reasons and plan digest. Any selection change invalidates the plan. Only a successful current plan can be authorized from the installed app. After a separate confirmation, pkexec invokes the existing protected helper to seal then apply using JSON stdin; no GUI runs as root. Cancellation or errors invalidate authorization; backend revalidates independently. Timeshift, NVIDIA and all operation safety rules remain backend responsibilities.
-4. **History / Histórico**: read the per-user sanitized copy, show outcome and per-item reversibility; request rollback with only the run ID. Official history and execution state remain root-controlled. Irrecoverable cache is not offered as reversible. A new audit is needed after an operation.
+2. **Selection / Seleção**: confirmed executable green items start checked; other items are off. Red, review-only, unsupported Snap, absent and indeterminate items are shown but cannot be selected. Yellow confirmation and non-use testimony are explicit per item; cache deletion requires its own irreversible consent. Selected non-kernel packages can separately authorize removal without an exact verified local reinstall archive; no UCM inverse is promised. No attestation is inferred.
+3. **Simulation / Simulação**: submit the catalogue IDs to the existing unprivileged CLI. Show estimated sizes, affected dependencies/units, snapshot preflight, blocking reasons and plan digest. The Timeshift choice defaults to creation; explicit no-snapshot risk consent invalidates the last simulation and permits a fresh plan. If creation is chosen, any snapshot failure stops execution; there is no silent fallback. Any selection change invalidates the plan. Only a successful current plan can be authorized from the installed app. After a separate confirmation, pkexec invokes the existing protected helper to seal then apply using JSON stdin; no GUI runs as root. Cancellation or errors invalidate authorization; backend revalidates independently. Timeshift, NVIDIA and all operation safety rules remain backend responsibilities.
+4. **History / Histórico**: read the per-user sanitized copy, show outcome and per-item reversibility; request rollback with only the run ID. Official history and execution state remain root-controlled. Irrecoverable cache and package removal without a verified archive are not offered as reversible; verified desktop entries, units and staged package archives retain individual inverses. A new audit is needed after an operation.
 5. **Maintenance / Manutenção**: selected conventional CLI stages, normal-user dry-run, explicit admin authentication through the fixed helper action, streamed output, actual exit result and protected CLI report; read-only timer/service status. No autonomous maintenance from the UI.
 
 The weekly timer and CLI remain independent; the GUI delegates selected conventional stages through the fixed maintenance bridge, never implements cleanup itself. Tests use mock transport and a headless GTK smoke with synthetic audit/history/maintenance and plan fixtures, no pkexec call. Existing hosted VM backend acceptance retains its previous limits (no real Timeshift, NVIDIA GPU, interactive pkexec, or full systemd lifecycle). Real interactive Polkit acceptance and a complete Timeshift-backed reversible batch remain separate deployment gates.
@@ -88,21 +88,21 @@ precisam ser executados para consultar esta matriz.
 | Função existente | Cobertura | Localização / limite |
 |---|---|---|
 | Diagnóstico preventivo convencional (uso disco/inodes, dpkg audit, reboot, unidades systemd falhas, snapshots Snap) | GUI | Manutenção: categoria Diagnósticos, saída de `lib/diagnostics.sh` em log/relatório e dry-run. Saúde da poda usa `--json-audit` separadamente. |
-| Auditoria estruturada de 76 regras e gate NVIDIA | GUI | Saúde/Seleção; `ucm.sh --json-audit`, `prune/planner.py`, `lib/gpu_health.sh`, `prune/catalog.json`. Estados presente/ausente/indeterminado, risco efetivo, bloqueio, tamanho quando conhecido, driver e motivo. |
+| Auditoria estruturada de 79 regras e gate NVIDIA | GUI | Saúde/Seleção; `ucm.sh --json-audit`, `prune/planner.py`, `lib/gpu_health.sh`, `prune/catalog.json`. Estados presente/ausente/indeterminado, risco efetivo, bloqueio, tamanho quando conhecido, driver e motivo. |
 | Seleção e explicitação de risco/consentimento/evidência | GUI | Seleção; `gui/controller.py` + catálogo/backend. Vermelho, revisão apenas, Snap sem inversa, ausente e indeterminado bloqueados; amarelo precisa confirmação e eventual declaração. |
-| Poda de pacotes específicos IBus, hunspell pt-PT, SPICE e kernel excedente | GUI | Seleção/Simulação; seis IDs com ação `package`, condicionais a evidência, dependências, arquivo exato de restauração e Timeshift. Não é um desinstalador genérico. |
+| Poda de pacotes específicos IBus, hunspell pt-PT, SPICE e kernel excedente | GUI | Seleção/Simulação; seis IDs com ação `package`, condicionais a evidência, dependências e decisão explícita sobre snapshot; pacote não-kernel sem arquivo exato de restauração exige consentimento por item e não tem inversa; kernel exige arquivo exato. Não é um desinstalador genérico. |
 | Desativar unidades opcionais MOTD news e Ubuntu Report/Insights; entradas exatas Orca e Geoclue Demo | GUI | Seleção/Simulação; quatro IDs (`unit`, `reporting_units`, `autostart`); condição, confirmação e inversa auditada no backend. Não é gerenciador geral de serviços/autostart. |
 | Eliminar apenas downloads APT .deb (irrecuperável) | GUI | Regra `apt-cache`; Seleção/Simulação; consentimento explícito, plano selado, sem remover pacote instalado. |
-| Inventário Snap e itens apenas revisão/proteção | Parcial | Seis IDs com `snap_inventory` sem remoção suportada; outros 59 IDs sem ação de execução. A regra pode aparecer e explicar a trava, não autorizar exclusão. |
+| Inventário Snap e itens apenas revisão/proteção | Parcial | Seis IDs com `snap_inventory` sem remoção suportada; outros 62 IDs sem ação de execução. A regra pode aparecer e explicar a trava, não autorizar exclusão. |
 | Planejamento seletivo obrigatório, estimativas, dependências/rejeições, Timeshift pré-check | GUI | Simulação; CLI `--prune-plan`, `prune/transaction.py`. Sem criação manual de snapshot, espaço estimado não garantido. |
-| Selo HMAC, autorização Polkit, execução granular, lock, snapshot validado, nonce, invalidação | GUI | Simulação → autorizar lote instalado; helper `seal` → `apply`, JSON stdin; a GUI só orquestra o backend. Fonte não instalada fica em leitura/simulação. |
-| Histórico root + cópia sanitizada do usuário e reversão de operação registrada | GUI | Histórico; `prune/transaction.py`, helper `rollback`. Exibição só da cópia sanitizada; não navega histórico privilegiado, restaura snapshot inteiro, cache irrecuperável nem a manutenção normal. |
+| Selo HMAC, autorização Polkit, execução granular, lock, snapshot validado quando escolhido, nonce, invalidação | GUI | Simulação → autorizar lote instalado; helper `seal` → `apply`, JSON stdin; a GUI só orquestra o backend. Fonte não instalada fica em leitura/simulação. |
+| Histórico root + cópia sanitizada do usuário e reversão de operação registrada | GUI | Histórico; `prune/transaction.py`, helper `rollback`. Exibição só da cópia sanitizada; não navega histórico privilegiado, restaura snapshot inteiro, cache irrecuperável, pacote sem arquivo de reinstalação nem a manutenção normal. |
 
-O catálogo tem 76 regras: 11 com ações de execução em princípio auditadas
+O catálogo tem 79 regras: 11 com ações de execução em princípio auditadas
 (seis pacotes, duas entradas autostart, duas regras de unidades opcionais, um
-cache APT); seis apenas inventário Snap e 59 sem ação. Isso **não** significa
+cache APT); seis apenas inventário Snap e 62 sem ação. Isso **não** significa
 11 executáveis na máquina: a auditoria e simulação avaliam cada condição.
-Os 76 itens visíveis não equivalem a 76 funções de limpeza. O fluxo gráfico
+Os 79 itens visíveis não equivalem a 79 funções de limpeza. O fluxo gráfico
 foi exercitado com mocks/headless; a homologação real do backend em Actions
 não inclui Polkit interativo, Timeshift real, GPU NVIDIA ou ciclo systemd
 completo, conforme os limites já documentados.
@@ -167,3 +167,7 @@ somente prévia/auditoria. No caminho instalado `/usr/local/bin/ucm-gui`, o
 launcher exige o destino fixo `/usr/local/lib/ucm/gui/app.py`, sem fallback;
 o clone jamais ganha acesso ao helper privilegiado. O índice Git e a CI
 exigem modo 100755 para entrypoints diretos.
+
+## Ampliação 2.2
+
+A manutenção convencional de usuário inclui agora caches voláteis conhecidos dos Snaps Firefox, Chromium e Brave sob `common/.cache`, sem limpar histórico, cookies, perfis, downloads ou credenciais. Usa os mesmos guardas de processo fechado, caminhos seguros e dry-run; a limpeza é irrecuperável. Os três novos itens do catálogo são somente inventário/revisão, sem ação seletiva privilegiada. Flatpak mantém a cobertura de cache de aplicativos existente, sem duplicação. Veja [pesquisa e escolhas](RESEARCH-2.2.md).
