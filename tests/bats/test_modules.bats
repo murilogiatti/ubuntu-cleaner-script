@@ -115,12 +115,36 @@ EOF
 
 @test "Snap browser cleanup skips running and uninspectable processes" {
     local cache="$TMP_SANDBOX/snap/firefox/common/.cache/mozilla/firefox/test.default/cache2"
-    mkdir -p "$cache"
-    touch "$cache/keep"
+    local chrome="$TMP_SANDBOX/snap/chromium/common/.cache/chromium/Default/Cache"
+    local brave="$TMP_SANDBOX/snap/brave/common/.cache/BraveSoftware/Brave-Browser/Default/Cache"
+    mkdir -p "$cache" "$chrome" "$brave"
+    touch "$cache/keep" "$chrome/keep" "$brave/keep"
     for rc in 0 2; do
         printf '#!/usr/bin/env bash\nexit %s\n' "$rc" > "$STUB_BIN/pgrep"
         run bash -c "PATH='$STUB_BIN:/usr/bin:/bin'; source ../../lib/common.sh; source ../../lib/browser_cache.sh; DRY_RUN=false; clean_browser_cache '$TMP_SANDBOX'"
         [ "$status" -eq 0 ]
-        [ -f "$cache/keep" ]
+        [ -f "$cache/keep" ] && [ -f "$chrome/keep" ] && [ -f "$brave/keep" ]
     done
+}
+
+@test "Snap browser cache skips symlinked app, common and .cache ancestors even when target is inside home" {
+    local snap="$TMP_SANDBOX/snap"
+    local fixtures="$BATS_TEST_TMPDIR/linked-fixtures"
+    local within="$TMP_SANDBOX/linked-inside"
+    # Exercise all three intermediate ancestors, not just a symlinked cache leaf.
+    mkdir -p "$snap" "$fixtures/chromium/common/.cache/chromium/Default/Cache" \
+        "$snap/brave" "$within/brave-common/.cache/BraveSoftware/Brave-Browser/Default/Cache" \
+        "$snap/firefox/common" "$fixtures/firefox-cache/mozilla/firefox/test.default/cache2"
+    touch "$fixtures/chromium/common/.cache/chromium/Default/Cache/keep" \
+        "$within/brave-common/.cache/BraveSoftware/Brave-Browser/Default/Cache/keep" \
+        "$fixtures/firefox-cache/mozilla/firefox/test.default/cache2/keep"
+    ln -s "$fixtures/chromium" "$snap/chromium"
+    ln -s "$within/brave-common" "$snap/brave/common"
+    ln -s "$fixtures/firefox-cache" "$snap/firefox/common/.cache"
+    run bash -c "PATH='$STUB_BIN:/usr/bin:/bin'; source ../../lib/common.sh; source ../../lib/browser_cache.sh; DRY_RUN=false; clean_browser_cache '$TMP_SANDBOX'"
+    [ "$status" -eq 0 ]
+    [ -f "$fixtures/chromium/common/.cache/chromium/Default/Cache/keep" ]
+    [ -f "$within/brave-common/.cache/BraveSoftware/Brave-Browser/Default/Cache/keep" ]
+    [ -f "$fixtures/firefox-cache/mozilla/firefox/test.default/cache2/keep" ]
+    [ -L "$snap/chromium" ] && [ -L "$snap/brave/common" ] && [ -L "$snap/firefox/common/.cache" ]
 }

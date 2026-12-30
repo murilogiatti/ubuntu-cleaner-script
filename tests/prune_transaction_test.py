@@ -162,10 +162,25 @@ class TxTests(unittest.TestCase):
             self.plan("bluez", snapshot_mode="without", allow_unverified_packages=["bluez"])
         p = self.plan("ibus-pinyin", snapshot_mode="without")
         token = tx.seal_plan(p,self.uid,self.h,b"a"*32,now=100)
+        self.assertEqual(tx.verify_seal(token,self.uid,b"a"*32,now=101), p)
+        # Both risk fields are signed even if an attacker recomputes the public digest.
+        for field, value in (("snapshot_mode", "create"), ("allow_unverified_packages", ["ibus-pinyin"])):
+            with self.subTest(field=field):
+                altered = copy.deepcopy(token)
+                altered["plan"]["manifest"]["request"][field] = value
+                with self.assertRaisesRegex(tx.Refused, "manifest hash mismatch"):
+                    tx.verify_plan(altered["plan"], self.uid, self.h)
+                altered["plan"]["hash"] = tx.digest(altered["plan"]["manifest"])
+                with self.assertRaisesRegex(tx.Refused,"MAC mismatch"):
+                    tx.verify_seal(altered,self.uid,b"a"*32,now=101)
+        # Revoking an actually granted package-specific consent also invalidates the seal.
+        self.h.archive = False
+        p = self.plan("ibus-pinyin", snapshot_mode="without", allow_unverified_packages=["ibus-pinyin"])
+        token = tx.seal_plan(p,self.uid,self.h,b"a"*32,now=100)
         altered = copy.deepcopy(token)
-        altered["plan"]["manifest"]["request"]["allow_unverified_packages"] = ["ibus-pinyin"]
+        altered["plan"]["manifest"]["request"]["allow_unverified_packages"] = []
         altered["plan"]["hash"] = tx.digest(altered["plan"]["manifest"])
-        with self.assertRaisesRegex(tx.Refused,"MAC mismatch"):
+        with self.assertRaisesRegex(tx.Refused, "MAC mismatch"):
             tx.verify_seal(altered,self.uid,b"a"*32,now=101)
         self.blocked(self.plan("bluez", snapshot_mode="without"), "red rule")
         self.blocked(self.plan("snap-firefox-browser-cache", snapshot_mode="without"), "Review only")
