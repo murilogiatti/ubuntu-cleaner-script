@@ -41,10 +41,8 @@ class Host:
     def boot(self):
         return "boot-1"
     def package_state(self, name, inv):
-        if not self.archive:
-            raise tx.Refused("exact local APT archive unavailable")
         return {"name": name, "version": inv.packages[name][0], "manual": True, "units": {},
-                "artifact": {"sha256": "a"*64}, "removed": [name], "size_bytes": 1000}
+                "artifact": {"sha256": "a"*64} if self.archive else None, "removed": [name], "size_bytes": 1000}
     def snapshot_status(self):
         return self.snapshot
     def snap_evidence(self, item, inv):
@@ -77,9 +75,12 @@ class Host:
         return "irrecoverable" if op["revert_mode"] == "none_irrecoverable" else "restored"
 
 
-def request(*ids, confirm=None, irreversible=False, evidence=None):
-    return {"ids": list(ids), "confirm": list(ids) if confirm is None else confirm,
+def request(*ids, confirm=None, irreversible=False, evidence=None, snapshot_mode=None, allow_unverified_packages=None):
+    req = {"ids": list(ids), "confirm": list(ids) if confirm is None else confirm,
             "irrecoverable": irreversible, "evidence": evidence if evidence is not None else {i:"operator confirms non-use" for i in ids}}
+    if snapshot_mode is not None:
+        req.update(snapshot_mode=snapshot_mode, allow_unverified_packages=allow_unverified_packages or [])
+    return req
 
 
 class TxTests(unittest.TestCase):
@@ -115,6 +116,59 @@ class TxTests(unittest.TestCase):
         self.h.snapshot = {"available": False, "configured": False}
         self.blocked(self.plan("ibus-pinyin"), "Timeshift")
         self.assertTrue(self.plan("apt-cache", irreversible=True)["manifest"]["executable"])
+    def test_optional_snapshot_reversible_package(self):
+        self.h.snapshot = {"available": False, "configured": False}
+        p = self.plan("ibus-pinyin", snapshot_mode="without")
+        self.assertTrue(p["manifest"]["executable"])
+        self.assertTrue(p["manifest"]["without_snapshot_consented"])
+        self.assertFalse(p["manifest"]["snapshot_required"])
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d); r = tx.execute_plan(p,self.uid,self.h,folder)
+            self.assertEqual(r["status"], "complete")
+            self.assertIsNone(r["snapshot"])
+            self.assertFalse(any(x[0] == "snapshot" for x in self.h.events))
+            self.assertIn(("stage", "ibus-pinyin"), self.h.events)
+            r = tx.reverse_run(r,self.uid,self.h,folder)
+            self.assertEqual(r["status"], "rolled_back")
+    def test_package_without_archive_specific_consent(self):
+        self.h.archive = False
+        self.h.snapshot = {"available": False, "configured": False}
+        self.blocked(self.plan("ibus-pinyin", snapshot_mode="without"), "irreversible consent")
+        p = self.plan("ibus-pinyin", snapshot_mode="without", allow_unverified_packages=["ibus-pinyin"])
+        self.assertTrue(p["manifest"]["executable"])
+        self.assertEqual(p["manifest"]["operations"][0]["revert_mode"],"none_irrecoverable")
+        self.assertIsNone(p["manifest"]["operations"][0]["before"]["artifact"])
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d); r = tx.execute_plan(p,self.uid,self.h,folder)
+            self.assertEqual(r["status"], "complete")
+            self.assertFalse(any(x[0] in ("snapshot", "stage") for x in self.h.events))
+            self.assertEqual(tx.reverse_run(r,self.uid,self.h,folder)["status"], "rollback_partial")
+        self.blocked(self.plan("ibus-pinyin", snapshot_mode="create", allow_unverified_packages=["ibus-pinyin"]), "Timeshift")
+    def test_kernel_inverse_never_optional(self):
+        key = "kernel-excess"
+        name = "linux-image-6.8.0-12-generic"
+        self.h.inv.packages[name] = ("v", 100)
+        self.h.archive = False
+        with mock.patch.object(tx.planner, "kernel_candidates", return_value=([name], [])):
+            self.blocked(self.plan(key, snapshot_mode="without"), "archive required for kernel")
+            with self.assertRaisesRegex(tx.Refused, "non-kernel"):
+                self.plan(key, snapshot_mode="without", allow_unverified_packages=[key])
+
+    def test_risk_choices_are_validated_and_sealed(self):
+        for kwargs in ({"snapshot_mode":"arbitrary"}, {"snapshot_mode":"without", "allow_unverified_packages":["bluez"]}):
+            with self.assertRaises(tx.Refused):
+                self.plan("ibus-pinyin", **kwargs)
+        with self.assertRaises(tx.Refused):
+            self.plan("bluez", snapshot_mode="without", allow_unverified_packages=["bluez"])
+        p = self.plan("ibus-pinyin", snapshot_mode="without")
+        token = tx.seal_plan(p,self.uid,self.h,b"a"*32,now=100)
+        altered = copy.deepcopy(token)
+        altered["plan"]["manifest"]["request"]["allow_unverified_packages"] = ["ibus-pinyin"]
+        altered["plan"]["hash"] = tx.digest(altered["plan"]["manifest"])
+        with self.assertRaisesRegex(tx.Refused,"MAC mismatch"):
+            tx.verify_seal(altered,self.uid,b"a"*32,now=101)
+        self.blocked(self.plan("bluez", snapshot_mode="without"), "red rule")
+        self.blocked(self.plan("snap-firefox-browser-cache", snapshot_mode="without"), "Review only")
     def test_nvidia(self):
         self.h.gate = {"pruning_blocked": True, "reason": "driver_library_mismatch"}
         self.blocked(self.plan("apt-cache", irreversible=True), "driver_library_mismatch")

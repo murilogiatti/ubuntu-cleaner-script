@@ -212,12 +212,12 @@ def main():
 
         audit = json.loads(command([CLI, "--json-audit"]))
         assert audit["mode"] == "read_only" and audit["execution_supported"] is False
-        assert len(audit["items"]) == 76
+        assert len(audit["items"]) == 79
         assert audit["nvidia"]["state"] == "not_applicable" and not audit["nvidia"]["pruning_blocked"], audit["nvidia"]
         cache_item = next(i for i in audit["items"] if i["id"] == "apt-cache")
         assert cache_item["effective_risk"] == "green" and cache_item["condition_verified"]
         assert destination.exists()
-        print("2. PASS: real audit 76 items, no NVIDIA hardware, cache confirmed green")
+        print("2. PASS: real audit 79 items, no NVIDIA hardware, cache confirmed green")
 
         green = plan(request("apt-cache", irrecoverable=True))
         spec = importlib.util.spec_from_file_location("runner_diagnostic_tx", INSTALLED / "prune/transaction.py")
@@ -257,7 +257,12 @@ def main():
         assert [o["kind"] for o in no_snapshot["manifest"]["operations"]] == ["autostart"]
         assert_blocked(no_snapshot, "Timeshift unavailable")
         assert DESKTOP.read_bytes() == FIXTURE
-        print("3. PASS: yellow/red/snapshot guards hit on real planner and seal")
+        optional = dict(confirmed, snapshot_mode="without", allow_unverified_packages=[])
+        optional_plan = plan(optional)
+        assert optional_plan["manifest"]["executable"], optional_plan["manifest"]["blocked"]
+        assert optional_plan["manifest"]["without_snapshot_consented"]
+        assert optional_plan["manifest"]["operations"][0]["revert_mode"] == "restore_desktop_entry"
+        print("3. PASS: yellow/red/snapshot guards and explicit no-snapshot autostart plan on real planner")
 
         # Demonstrate actual live-state invalidation deterministically with the
         # synthetic archive, not a modified hash or mocked verifier.
@@ -322,6 +327,19 @@ def main():
         restored = root_fixture("desktop")
         assert restored["restored_exact_bytes"] and DESKTOP.read_bytes() == FIXTURE
         print("PASS: real reversible autostart adapter fixture (NOT a Timeshift-backed batch)")
+        # The normal installed helper must now execute and reverse the inert
+        # fixture with its explicit, HMAC-bound no-snapshot consent.
+        desktop_plan = plan(optional)
+        desktop_token = seal_fresh(desktop_plan)
+        desktop_result = helper("apply", desktop_token)
+        assert desktop_result["status"] == "complete", desktop_result
+        assert desktop_result["snapshot_id"] is None
+        assert desktop_result["steps"][0]["revert_mode"] == "restore_desktop_entry"
+        assert b"Hidden=true" in DESKTOP.read_bytes()
+        desktop_reverse = helper("rollback", {"run_id": desktop_result["run_id"]})
+        assert desktop_reverse["status"] == "rolled_back", desktop_reverse
+        assert DESKTOP.read_bytes() == FIXTURE and package_fingerprint() == before_packages
+        print("PASS: installed helper executed and reversed exact synthetic autostart fixture without snapshot; no installed packages changed")
 
         history = root_fixture("history", {"run_id": run_id})
         assert history["seal_verified"] and history["nonce_receipt_verified"] and history["private_modes_verified"]

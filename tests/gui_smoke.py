@@ -59,7 +59,7 @@ def activate(application):
         print(f"PASS: application theme DEFAULT; dark={style.get_dark()}; "
               f"system preference supported={style.get_system_supports_color_schemes()}", flush=True)
         window = Window(application, controller, lambda: [fixture_record()], autoload=False, maintenance_controller=maintenance)
-        window.set_title("UCM 2.1 — DEMO / dados fictícios")
+        window.set_title("UCM 2.2 — DEMO / dados fictícios")
         if screens:
             window.set_default_size(1060, 920)
         window.report("DEMONSTRAÇÃO · dados fictícios / synthetic fixtures")
@@ -100,9 +100,30 @@ def next_page():
                 assert "ibus-pinyin" in controller.selected and controller.plan_data is None
                 yellow.set_active(False)
                 assert "ibus-pinyin" not in controller.selected
+                # Capture an expanded selected package, not just its collapsed row.
+                controller.select("apt-cache", False)
+                controller.select("ibus-pinyin", True)
+                controller.consent("ibus-pinyin", True)
+                controller.attest("ibus-pinyin", "Synthetic unused fixture")
+                controller.package_risk_consent("ibus-pinyin", True)
+                window.render_selection()
                 controller.simulate()
                 window.render_plan()
                 print("PASS: GTK yellow toggle invalidates plan; red is disabled", flush=True)
+            if page == "plan":
+                def descend(w):
+                    yield w
+                    child = w.get_first_child()
+                    while child:
+                        yield from descend(child)
+                        child = child.get_next_sibling()
+                no_snapshot = next(w for w in descend(window.pages[page]) if isinstance(w, Gtk.CheckButton))
+                assert not no_snapshot.get_active()
+                no_snapshot.set_active(True)
+                assert controller.without_snapshot and controller.plan_data is None
+                controller.simulate()
+                window.render_plan()
+                print("PASS: snapshot risk consent invalidates prior plan", flush=True)
             if page == "maintenance":
                 assert maintenance.preview_result["exit_code"] == 0
                 assert not maintenance.can_execute
@@ -122,16 +143,25 @@ def next_page():
                 maintenance.preview(lambda _: None)
                 window.render_maintenance()
                 print("PASS: maintenance GUI preview fixture; source execution disabled; category change invalidates preview", flush=True)
-            if screens:
-                subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab",
-                                "-draw_mouse", "0", "-video_size", f"{window.get_width()}x{window.get_height()}", "-i",
-                                os.environ["DISPLAY"], "-frames:v", "1", str(screens / f"{page}.png")], check=True)
-            print("PASS: GTK page", page, flush=True)
+            def capture():
+                try:
+                    if screens:
+                        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab",
+                                        "-draw_mouse", "0", "-video_size", f"{window.get_width()}x{window.get_height()}", "-i",
+                                        os.environ["DISPLAY"], "-frames:v", "1", str(screens / f"{page}.png")], check=True)
+                    print("PASS: GTK page", page, flush=True)
+                except Exception as exc:
+                    failure.append(str(exc))
+                    app.quit()
+                    return False
+                GLib.idle_add(next_page)
+                return False
+            # GTK must paint the updated controls before screenshot capture.
+            GLib.timeout_add(350, capture)
         except Exception as exc:
             failure.append(str(exc))
             app.quit()
             return False
-        GLib.idle_add(next_page)
         return False
     GLib.timeout_add(350, check)
     return False

@@ -214,6 +214,15 @@ PT_TEXT = {
  'irrecoverable': 'Irrecuperável',
  'none_irrecoverable': 'Sem reversão (irrecuperável)',
  'snapshot_restore': 'Restaurar estado do snapshot',
+ 'Firefox Snap volatile browser cache': 'Cache volátil do Firefox Snap',
+ 'Chromium Snap volatile browser cache': 'Cache volátil do Chromium Snap',
+ 'Brave Snap volatile browser cache': 'Cache volátil do Brave Snap',
+ 'Inspect volatile browser caches only; use user maintenance with the browser closed.': 'Revise apenas caches voláteis; use a manutenção de usuário com o navegador fechado.',
+ 'Review only in selective pruning; handled by ordinary user maintenance with path and process guards.': 'Somente revisão na poda seletiva; manutenção de usuário verifica caminhos e processos.',
+ 'restore_desktop_entry': 'Restaurar arquivo de início automático',
+ 'Timeshift unavailable or unconfigured; choose explicit no-snapshot consent or configure Timeshift': 'Timeshift indisponível ou não configurado; aceite explicitamente o risco sem snapshot ou configure o Timeshift',
+ 'exact local APT archive unavailable; explicit package-specific irreversible consent required': 'Arquivo APT local exato indisponível; é necessário consentir especificamente com remoção sem reversão',
+ 'exact local APT archive required for kernel': 'Para kernel, o arquivo APT local exato continua obrigatório',
  'reinstall_pkg': 'Reinstalar pacote',
  'reenable_unit': 'Restaurar unidade',
  'apt_cache': 'Cache APT',
@@ -276,7 +285,7 @@ class Window(Adw.ApplicationWindow):
         self.connect("close-request", lambda *_: self.busy)
         outer = box(spacing=0)
         header = Adw.HeaderBar()
-        header.set_title_widget(Adw.WindowTitle(title="Ubuntu Cleaner & Maintainer", subtitle="2.1 · " + tr("Maintenance & selective pruning", "Manutenção e poda seletiva")))
+        header.set_title_widget(Adw.WindowTitle(title="Ubuntu Cleaner & Maintainer", subtitle="2.2 · " + tr("Maintenance & selective pruning", "Manutenção e poda seletiva")))
         outer.append(header)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
         self.pages = {}
@@ -605,6 +614,13 @@ class Window(Adw.ApplicationWindow):
                 details.append(entry_title)
                 details.append(entry)
                 resets.append(lambda w=entry: w.set_text(""))
+            if item.get("action") == "package" and key != "kernel-excess":
+                risk_consent = Gtk.CheckButton(label=tr("Accept removal if exact .deb is unavailable (no verified reinstall)",
+                                                       "Aceito remover sem .deb exato (sem reinstalação verificável)"),
+                                              active=key in self.ctrl.unverified_packages)
+                risk_consent.connect("toggled", lambda w, k=key: (self.ctrl.package_risk_consent(k, w.get_active()), update()))
+                details.append(risk_consent)
+                resets.append(lambda w=risk_consent: w.set_active(False))
             if key == "apt-cache":
                 consent = Gtk.CheckButton(label=tr("I accept permanent cache deletion (not recoverable)", "Aceito eliminar o cache definitivamente (sem recuperação)"), active=self.ctrl.irrecoverable)
                 consent.connect("toggled", lambda w: (self.ctrl.cache_consent(w.get_active()), update()))
@@ -635,6 +651,12 @@ class Window(Adw.ApplicationWindow):
         p = self.clear("plan", tr("Review simulation", "Revisar simulação"),
                        tr("Simulation is mandatory. The backend revalidates all conditions at authorization and execution.",
                           "A simulação é obrigatória. O backend revalida todas as condições ao autorizar e executar."))
+        p.append(label(tr("Timeshift is recommended. If unavailable or too little space, explicitly plan without it; UCM can only reverse verified individual operations.",
+                          "Timeshift é recomendado. Se indisponível ou sem espaço suficiente, planeje explicitamente sem ele; o UCM só pode reverter operações individuais com inversa verificável.")))
+        no_snapshot = Gtk.CheckButton(label=tr("I accept the risk of proceeding without a system snapshot", "Aceito o risco de prosseguir sem snapshot do sistema"),
+                                      active=self.ctrl.without_snapshot)
+        no_snapshot.connect("toggled", lambda w: (self.ctrl.snapshot_consent(w.get_active()), self.render_plan()))
+        p.append(no_snapshot)
         b = button(tr("Simulate selected items", "Simular itens selecionados"), lambda *_: self.work(self.ctrl.simulate, lambda _: self.render_plan()), "suggested-action")
         b.set_sensitive(bool(self.ctrl.selected) and not self.ctrl.gpu_blocked)
         p.append(b)
@@ -652,7 +674,12 @@ class Window(Adw.ApplicationWindow):
         b.append(label(tr("Estimated space: ", "Espaço estimado: ") + total))
         snap = m.get("snapshot_preflight", {})
         b.append(label(tr("Timeshift: ", "Timeshift: ") + (tr("available/configured (snapshot still must be validated)", "disponível/configurado (snapshot ainda precisa ser validado)") if snap.get("available") and snap.get("configured") else tr("unavailable/unconfigured", "indisponível/não configurado"))))
-        b.append(label(tr("Snapshot required", "Snapshot obrigatório") if m.get("snapshot_required") else tr("Snapshot not required by this plan", "Snapshot não exigido por este plano")))
+        if m.get("snapshot_required"):
+            b.append(label(tr("Create and validate snapshot; failure stops execution", "Criar e validar snapshot; falha impede execução")))
+        elif m.get("without_snapshot_consented"):
+            b.append(label(tr("No system snapshot — risk explicitly accepted", "Sem snapshot do sistema — risco aceito explicitamente"), "warning"))
+        else:
+            b.append(label(tr("Snapshot not needed for this cache-only plan", "Snapshot não necessário para este plano de cache")))
         b.append(label("SHA-256: " + data["hash"], "dim-label"))
         p.append(c)
         for op in m["operations"]:
@@ -664,7 +691,9 @@ class Window(Adw.ApplicationWindow):
                 b.append(label(tr("Simulated removals: ", "Remoções simuladas: ") + ", ".join(before.get("removed", []))))
                 b.append(label(tr("Affected units: ", "Unidades afetadas: ") + (", ".join(before.get("units", {})) or tr("none", "nenhuma"))))
             if op["revert_mode"] == "none_irrecoverable":
-                b.append(label(tr("Irrecoverable", "Irrecuperável"), "warning"))
+                warn = (tr("No verified reinstall; package state recorded only", "Sem reinstalação verificável; estado do pacote apenas registrado")
+                        if op["kind"] == "package" else tr("Irrecoverable", "Irrecuperável"))
+                b.append(label(warn, "warning"))
             p.append(c)
         for rejection in m["blocked"]:
             p.append(label(f"{rejection['id']}: {localized(rejection['reason'])}", "error"))
@@ -677,8 +706,8 @@ class Window(Adw.ApplicationWindow):
     def confirm_action(self, rollback, record=None):
         action = tr("Reverse recorded operations?", "Reverter operações registradas?") if rollback else tr("Execute the reviewed plan?", "Executar o plano revisado?")
         dialog = Adw.MessageDialog(transient_for=self, heading=action,
-            body=tr("The installed helper revalidates state and requests administrator authentication. Cache deletion cannot be reversed.",
-                    "O helper instalado revalida o estado e solicita autenticação administrativa. A exclusão de cache não pode ser revertida."))
+            body=tr("The installed helper revalidates state and requests administrator authentication. Cache deletion and package removal without a verified archive cannot be reversed by UCM; without a snapshot there is no system-wide restore point.",
+                    "O helper instalado revalida o estado e solicita autenticação administrativa. Exclusão de cache e remoção de pacote sem arquivo verificado não têm reversão pelo UCM; sem snapshot, não há ponto de restauração do sistema."))
         dialog.add_response("cancel", tr("Cancel", "Cancelar"))
         dialog.add_response("go", tr("Continue", "Continuar"))
         dialog.set_response_appearance("go", Adw.ResponseAppearance.DESTRUCTIVE)

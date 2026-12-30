@@ -50,11 +50,13 @@ class MockBackend:
         self.calls.append(("plan", copy.deepcopy(request)))
         ops = [{"id": k, "kind": "apt_cache" if k == "apt-cache" else "package",
                 "estimated_bytes": 145*1024*1024 if k == "apt-cache" else 1024,
-                "revert_mode": "none_irrecoverable" if k == "apt-cache" else "reinstall_pkg",
+                "revert_mode": "none_irrecoverable" if k == "apt-cache" or k in request["allow_unverified_packages"] else "reinstall_pkg",
                 "before": [] if k == "apt-cache" else {"removed": ["ibus-pinyin"], "units": {}}} for k in request["ids"]]
         return {"hash": "b"*64, "manifest": {"mode": "selective_plan", "request": copy.deepcopy(request),
                  "operations": ops, "executable": not self.refuse, "blocked": [{"id": "batch", "reason": "fixture refusal"}] if self.refuse else [],
-                 "snapshot_required": "apt-cache" not in request["ids"],
+                 "snapshot_required": "apt-cache" not in request["ids"] and request["snapshot_mode"] == "create",
+                 "snapshot_recommended": "apt-cache" not in request["ids"],
+                 "without_snapshot_consented": request["snapshot_mode"] == "without",
                  "snapshot_preflight": {"available": False, "configured": False}}}
 
     def privileged(self, action, data):
@@ -107,6 +109,22 @@ class ControllerTests(unittest.TestCase):
         self.c.cache_consent(False)
         self.assertFalse(self.c.can_apply)
         self.assertIsNone(self.c.plan_data)
+
+    def test_explicit_risk_choices_invalidate_plan(self):
+        self.assertEqual(self.c.request()["snapshot_mode"], "create")
+        self.c.cache_consent(True)
+        self.c.simulate()
+        self.c.snapshot_consent(True)
+        self.assertFalse(self.c.can_apply)
+        self.assertEqual(self.c.request()["snapshot_mode"], "without")
+        self.c.select("ibus-pinyin", True)
+        self.c.package_risk_consent("ibus-pinyin", True)
+        self.assertEqual(self.c.request()["allow_unverified_packages"], ["ibus-pinyin"])
+        self.c.select("ibus-pinyin", False)
+        self.assertEqual(self.c.request()["allow_unverified_packages"], [])
+        self.c.reset_audit()
+        self.assertFalse(self.c.without_snapshot)
+        self.assertFalse(self.c.unverified_packages)
 
     def test_refused_plan_not_applied(self):
         self.backend.refuse = True
