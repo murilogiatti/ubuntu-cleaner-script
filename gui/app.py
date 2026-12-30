@@ -446,7 +446,7 @@ class Window(Adw.ApplicationWindow):
                           "Somente etapas padrão do CLI. Escopo do usuário é sua sessão; opções de alto impacto permanecem no CLI."), "dim-label"))
         p.append(c)
         controls = box(False)
-        preview_button = button(tr("Preview (dry-run)", "Prévia (dry-run)"), lambda *_: self.run_maintenance_preview(), "suggested-action")
+        preview_button = button(tr("Informational preview", "Prévia informativa"), lambda *_: self.run_maintenance_preview(), "suggested-action")
         preview_button.set_sensitive(bool(self.maint.categories))
         execute_button = button(tr("Execute now", "Executar agora"), lambda *_: self.confirm_maintenance(), "destructive-action")
         execute_button.set_sensitive(self.maint.can_execute)
@@ -460,9 +460,10 @@ class Window(Adw.ApplicationWindow):
         elif self.maint.preview_result is not None:
             state = tr("Preview exit: ", "Prévia (código de saída): ") + str(self.maint.preview_result.get("exit_code"))
         else:
-            state = tr("Preview required before execution.", "Prévia obrigatória antes da execução.")
+            state = tr("Informational preview required before execution.", "Prévia informativa obrigatória antes da execução.")
         self.maint_state = label(state, "heading")
         p.append(self.maint_state)
+        p.append(label(tr("CLI dry-run: actions/diagnostics only; no exact list or removal estimate.", "Dry-run do CLI: ações/diagnóstico, sem lista exata ou estimativa de remoção."), "dim-label"))
         if not self.maint.backend.installed:
             p.append(label(tr("Development checkout: real execution is disabled.", "Cópia de desenvolvimento: execução real desativada."), "dim-label"))
         p.append(label(tr("Live log / preview output", "Log ao vivo / saída da prévia"), "heading"))
@@ -507,8 +508,8 @@ class Window(Adw.ApplicationWindow):
         selected = "\n".join("• " + self.maintenance_names[k] for k in CATEGORIES if k in self.maint.categories)
         dialog = Adw.MessageDialog(transient_for=self,
             heading=tr("Run conventional maintenance?", "Executar manutenção convencional?"),
-            body=tr("The selected standard CLI stages may update/remove packages and delete caches. This is not a selective pruning plan, snapshot or reversible operation. Administrator authentication is required. Running package operations cannot be safely cancelled.",
-                    "As etapas padrão escolhidas podem atualizar/remover pacotes e apagar caches. Não é um plano de poda seletiva, snapshot nem operação reversível. É necessária autenticação administrativa. Operações de pacotes em andamento não podem ser canceladas com segurança.") + "\n\n" + selected)
+            body=tr("The selected standard CLI stages may update/remove packages and delete caches. This is not a selective pruning plan, snapshot or reversible operation. Two administrator authentications are required to seal and execute. If Snap is selected, old disabled revisions are removed automatically in the same way as CLI --yes, keeping the reserve. Running package operations cannot be safely cancelled.",
+                    "As etapas padrão escolhidas podem atualizar/remover pacotes e apagar caches. Não é um plano de poda seletiva, snapshot nem operação reversível. São necessárias duas autenticações administrativas: selar e executar. Se selecionar Snap, revisões antigas desativadas são removidas automaticamente como no CLI --yes, preservando a reserva. Operações de pacotes em andamento não podem ser canceladas com segurança.") + "\n\n" + selected)
         dialog.add_response("cancel", tr("Cancel", "Cancelar"))
         dialog.add_response("run", tr("Authorize and execute", "Autorizar e executar"))
         dialog.set_default_response("cancel")

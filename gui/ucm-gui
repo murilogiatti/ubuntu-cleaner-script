@@ -1,2 +1,33 @@
-#!/bin/sh
-exec /usr/bin/python3 -I -B /usr/local/lib/ucm/gui/app.py "$@"
+#!/bin/bash
+set -euo pipefail
+
+gui_launch_target() {
+    local launcher="$1" directory
+    # For the installed entry point never use a source checkout as fallback.
+    if [[ "$launcher" == /usr/local/bin/ucm-gui ]]; then
+        printf '%s\n' /usr/local/lib/ucm/gui/app.py
+    else
+        directory="$(dirname -- "$launcher")"
+        [[ -f "$directory/app.py" && -f "$directory/../ucm.sh" && -f "$directory/../prune/catalog.json" ]] || {
+            echo "UCM GUI checkout incomplete." >&2
+            return 1
+        }
+        printf '%s\n' "$directory/app.py"
+    fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    [[ "$EUID" != 0 ]] || { echo "UCM GUI must run as a normal user." >&2; exit 1; }
+    # Preserve the installed lexical entry point even if a symlink is supplied.
+    launcher=$(/usr/bin/readlink -f -- "$0")
+    if [[ "$(/usr/bin/readlink -m -- "$0")" == /usr/local/bin/ucm-gui || "$0" == /usr/local/bin/ucm-gui ]]; then
+        launcher=/usr/local/bin/ucm-gui
+    fi
+    target=$(gui_launch_target "$launcher")
+    if [[ $# == 1 && "$1" == --check-launcher ]]; then
+        printf '%s\n' "$target"
+        exit 0
+    fi
+    [[ -f "$target" ]] || { echo "UCM GUI missing: $target" >&2; exit 1; }
+    exec /usr/bin/python3 -I -B "$target" "$@"
+fi

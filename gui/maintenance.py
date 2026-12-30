@@ -80,10 +80,16 @@ class MaintenanceBackend:
         bridge.validate_request(request, execute=False)
         return self.process(["/usr/bin/python3", "-I", "-B", str(self.bridge), "preview"], request, callback)
 
-    def execute(self, request, callback):
+    def execute(self, request, preconditions, callback):
         require(self.installed, "Installed GUI and protected helper required")
         bridge.validate_request(request, execute=True)
-        return self.process(["/usr/bin/pkexec", str(HELPER), "maintenance"], request, callback)
+        require(isinstance(preconditions, dict), "Current preview preconditions required")
+        sealed = json_call(["/usr/bin/pkexec", str(HELPER), "maintenance-seal"],
+                           {"request": request, "preconditions": preconditions}, elevated=True)
+        require(sealed.get("purpose") == "maintenance" and sealed.get("request") == request
+                and sealed.get("preconditions") == preconditions and isinstance(sealed.get("mac"), str),
+                "Maintenance seal differs from reviewed preview")
+        return self.process(["/usr/bin/pkexec", str(HELPER), "maintenance"], sealed, callback)
 
     @staticmethod
     def stream(argv, request, callback):
@@ -168,6 +174,7 @@ class MaintenanceController:
     def can_execute(self):
         return (self.backend.installed and self.preview_request is not None
                 and self.preview_result is not None and self.preview_result.get("exit_code") == 0
+                and isinstance(self.preview_result.get("preconditions"), dict)
                 and bool(self.categories) and self.preview_request == self.request())
 
     def add_line(self, line, callback):
@@ -194,10 +201,11 @@ class MaintenanceController:
     def execute(self, callback):
         require(self.can_execute, "Current successful maintenance preview required")
         req = self.request(confirmed=True)
+        state = self.preview_result["preconditions"]
         self.invalidate()  # no retry with an old preview after refusal/cancellation
         self.transcript = ""
         self.latest_result = None
-        result = self.backend.execute(req, lambda line: self.add_line(line, callback))
+        result = self.backend.execute(req, state, lambda line: self.add_line(line, callback))
         self.latest_result = result
         self.last = result
         try:

@@ -1,8 +1,8 @@
 # UCM 2.1 — optional GUI / interface opcional
 
-Dependencies: system Python 3, `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`. Install these packages yourself, then review and run `sudo ./install.sh --with-gui` only when ready to deploy. Missing GUI dependencies abort the optional installation before any writes. Default fresh install is CLI-only; an existing GUI is preserved on upgrade. Uninstall removes its launcher and desktop entry, retaining protected pruning history and keys.
+Dependencies: system Python 3, `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`. Review and run `sudo ./install.sh --with-gui` only when ready to deploy. The installer checks all three packages and imports GTK/Adw; it invokes APT only for missing packages, after a positive interactive confirmation (no noninteractive install), with --no-install-recommends and --no-remove. Refusal or a failed dependency check aborts before writing UCM files. Default fresh install is CLI-only; an existing GUI is preserved on upgrade. Uninstall removes its launcher and desktop entry, retaining protected pruning history and keys.
 
-Start **Ubuntu Cleaner & Maintainer** from the applications menu (never sudo), or `ucm-gui`. A checkout launched as normal user with `/usr/bin/python3 -B gui/app.py` can audit, simulate pruning and preview conventional maintenance but cannot authorize or execute. The GUI uses the system color scheme, English/pt-BR based on process locale, and translates catalogue conditions and common backend messages in pt-BR, retaining untranslated technical evidence verbatim.
+Start **Ubuntu Cleaner & Maintainer** from the applications menu (never sudo), or `ucm-gui`. A checkout launched as normal user with `./gui/ucm-gui` can audit, simulate pruning and preview conventional maintenance but cannot authorize or execute. The GUI uses the system color scheme, English/pt-BR based on process locale, and translates catalogue conditions and common backend messages in pt-BR, retaining untranslated technical evidence verbatim.
 
 1. **Health / Saúde**: read-only audit and NVIDIA gate. A failed audit invalidates selection and all plans.
 2. **Selection / Seleção**: confirmed executable green items start checked; other items are off. Red, review-only, unsupported Snap, absent and indeterminate items are shown but cannot be selected. Yellow confirmation and non-use testimony are explicit per item; cache deletion requires its own irreversible consent. No attestation is inferred.
@@ -119,24 +119,16 @@ inventada, comando livre, outro usuário, --all-users, purge residual, atualiza�
 de ferramentas, Docker/Podman, VACUUM, limpeza de links quebrados, idade arbitrária
 de lixeira ou mudança de timer. Essas opções continuam no CLI.
 
-- **Prévia:** ponte normal-user, `--dry-run --yes --user UID` e flags de exclusão.
-  A visibilidade prévia sem root pode ser limitada; não promete resolução APT exata nem espaço recuperado garantido: é a prévia que
-  o CLI já oferece. Não escreve relatório privilegiado. Alterar qualquer seleção
-  invalida a prévia; uma prévia com falha bloqueia a execução.
+- **Prévia informativa:** ponte normal-user, `--dry-run --yes --user UID` e flags de exclusão. O CLI descreve ações/diagnósticos; não resolve lista exata de remoções nem estima espaço de manutenção. A prévia captura estado antes/depois: boot, identidade do usuário, inventário dpkg, Snap quando selecionado (coleção canônica) e hash dos arquivos fixos do CLI/helper. Divergência exige nova prévia. Não escreve relatório privilegiado. Alterar qualquer seleção invalida a prévia; uma prévia com falha bloqueia execução.
 - **Executar:** confirmação que enumera etapas, seguida de autenticação
-  administrativa ativa no helper existente (novo verbo fechado `maintenance`).
-  Entrada JSON contém somente categorias, idioma enumerado e confirmed=true.
-  O helper valida o UID do pkexec e a árvore instalada root:root antes de
-  executar o CLI com argumentos fixos e ambiente limpo. O CLI continua
-  adquirindo `/run/ucm.lock`; o adaptador não tenta adquiri-lo duas vezes.
-  Não usa HMAC da poda, snapshot ou rollback, pois a manutenção convencional
-  original não é um plano seletivo reversível; as travas da poda continuam
-  separadas e intactas. CLI convencional pode atualizar/remover pacotes.
+  administrativa ativa em duas etapas no helper existente (`maintenance-seal` e `maintenance`).
+  Primeiro, o selo HMAC de propósito exclusivo maintenance vincula UID, categorias, idioma, consentimento, estado da prévia e nonce de uso único, validade 600s. Depois, revalidação integral do estado e consumo atômico O_EXCL, fsync do recibo, antes da primeira ação. Sem confiança apenas em TTL; replay/adulteração/alteração de estado recusados.
+  O helper valida UID e árvore instalada root:root; segura `/run/ucm.lock` até o subprocesso terminar. O CLI recebe somente o descriptor herdado, compara inode, tipo, proprietário, modo e número de links e mantém flock no mesmo arquivo; timer/CLI/poda não sobrepõem execução. Lock é do kernel, arquivo remanescente depois de queda não é bloqueio; não remover arquivo manualmente. A manutenção convencional original não é um plano seletivo reversível: selo não implica snapshot ou rollback; travas da poda continuam separadas. CLI convencional pode atualizar/remover pacotes; Snap selecionado executa a limpeza das revisões desativadas antigas com reserva como no CLI `--yes` (não existe flag --auto).
 - **Progresso/resultado:** spinner e transmissão da saída real (NDJSON do
   adaptador, sem interpretar percentuais); código de saída real. O CLI usa
   o log convencional e gera relatório próprio em
   `/var/lib/ucm/maintenance/<run_id>/report.md`, pasta root:root 0700. Até
-  512 KiB do relatório daquela execução são exibidos; cópia local da última
+  512 KiB do relatório daquela execução são exibidos; caminho fixo gerado pelo helper, pasta UUID root:root 0700, arquivo regular root:root 0600/0640, inode verificado, O_NOFOLLOW/O_NONBLOCK, sem links múltiplos ou caminho arbitrário da GUI. Não lê arquivos em /var/log/ubuntu-cleaner/ nem aceita um caminho do usuário; cópia local da última
   execução em `~/.local/state/ucm/maintenance/latest.json` é não-autoritativa.
   Se interrupção/falha impedir o relatório, não fabricamos relatório.
   Timer/serviço são consultados via systemctl show sem root; sem timestamp de
@@ -155,3 +147,23 @@ de lixeira ou mudança de timer. Essas opções continuam no CLI.
   comparação do estado de pacotes; não executa manutenção mutante para validar
   a GUI. Homologação interativa Polkit e manutenção convencional mutante seguem
   fora desta etapa.
+
+### Ubuntu 26.04 GNOME e launcher
+
+O [manifesto Desktop amd64 26.04.1](https://releases.ubuntu.com/26.04/ubuntu-26.04.1-desktop-amd64.manifest)
+lista `libgtk-4-1:amd64` 4.22.4+ds-0ubuntu0.1,
+`libadwaita-1-0:amd64` 1.9.1-0ubuntu0.1,
+`gir1.2-gtk-4.0:amd64`, `gir1.2-adw-1:amd64` e `python3-gi` 3.56.2-1.
+Não presumimos que toda instalação minimal/customizada os preserva: detectamos.
+No G15 Ubuntu 26.04.1, a consulta dpkg confirmou todos os cinco instalados e o import funcionou. Nenhum APT foi chamado para isso.
+
+`sudo ./install.sh --with-gui` é o comando único da 2.1. Se faltar algum pacote,
+a lista é mostrada e só uma confirmação interativa positiva chama APT, sem
+recomendações e sem remoções. Se todos estiverem instalados, não há instalação
+de dependências. O instalador mantém verificações root/path, e o timer semanal
+continua habilitado por padrão como antes. Para teste do clone,
+`./gui/ucm-gui --check-launcher` comprova o caminho e `./gui/ucm-gui` abre
+somente prévia/auditoria. No caminho instalado `/usr/local/bin/ucm-gui`, o
+launcher exige o destino fixo `/usr/local/lib/ucm/gui/app.py`, sem fallback;
+o clone jamais ganha acesso ao helper privilegiado. O índice Git e a CI
+exigem modo 100755 para entrypoints diretos.

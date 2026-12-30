@@ -11,7 +11,7 @@ A modular, hardened system maintenance, preventive diagnostics, and cache cleanu
 
 ### Optional graphical interface (2.1)
 
-GTK4 + libadwaita, system light/dark, English and Brazilian Portuguese interface. Health, catalogue selection, mandatory backend simulation and sanitized run history, plus conventional maintenance with category selection, dry-run, authenticated execution, timer status and live log. Install GUI dependencies explicitly (`python3-gi gir1.2-gtk-4.0 gir1.2-adw-1`) and use `sudo ./install.sh --with-gui`; the default new installation remains CLI-only. The desktop launcher never runs as root. From a source checkout, `/usr/bin/python3 -B gui/app.py` permits audit and simulation only. See [GUI guide](docs/GUI.md).
+GTK4 + libadwaita, system light/dark, English and Brazilian Portuguese interface. Health, catalogue selection, mandatory backend simulation and sanitized run history, plus conventional maintenance with category selection, dry-run, authenticated execution, timer status and live log. Run `sudo ./install.sh --with-gui`; the installer detects `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` and offers to install only missing packages and required dependencies after an explicit interactive confirmation. If none are missing, APT is not invoked. The default new installation remains CLI-only. The desktop launcher never runs as root. From a source checkout, `./gui/ucm-gui` permits audit and preview only; `./gui/ucm-gui --check-launcher` checks the selected path without opening the GUI. See [GUI guide](docs/GUI.md).
 
 ### Selective pruning backend (1.11)
 
@@ -108,7 +108,7 @@ Ferramenta modular e endurecida de manutenção, diagnósticos preventivos e lim
 
 ### Interface gráfica opcional (2.1)
 
-GTK4 + libadwaita, tema claro/escuro do sistema, interface em inglês e português brasileiro. Saúde, seleção, simulação obrigatória e histórico sanitizado, além da manutenção convencional com etapas selecionáveis, prévia, execução autenticada, estado do timer e log ao vivo. Instale explicitamente as dependências `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` e use `sudo ./install.sh --with-gui`; a primeira instalação padrão continua somente CLI. O atalho gráfico não roda como root. Na cópia de desenvolvimento, `/usr/bin/python3 -B gui/app.py` permite apenas auditoria e simulação. Veja [guia da GUI](docs/GUI.md).
+GTK4 + libadwaita, tema claro/escuro do sistema, interface em inglês e português brasileiro. Saúde, seleção, simulação obrigatória e histórico sanitizado, além da manutenção convencional com etapas selecionáveis, prévia, execução autenticada, estado do timer e log ao vivo. Execute `sudo ./install.sh --with-gui`; o instalador detecta `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` e oferece instalar apenas os pacotes faltantes e dependências necessárias após confirmação interativa explícita. Se todos estiverem presentes, não chama APT. A primeira instalação padrão continua somente CLI. O atalho gráfico não roda como root. Na cópia de desenvolvimento, `./gui/ucm-gui` permite apenas auditoria e prévia; `./gui/ucm-gui --check-launcher` verifica o caminho selecionado sem abrir a GUI. Veja [guia da GUI](docs/GUI.md).
 
 ### Backend de poda seletiva (1.11)
 
