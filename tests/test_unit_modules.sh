@@ -408,6 +408,7 @@ install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" >/dev/null
 [[ -x "$MOCK_ROOT/usr/local/sbin/ucm.sh" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/.ucm-installed" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/lib/diagnostics.sh" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/lib/maintenance_bridge.py" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/catalog.json" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/planner.py" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/prune/transaction.py" ]]
@@ -436,6 +437,7 @@ install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" --with-gui >/dev/null
 [[ -x "$MOCK_ROOT/usr/local/bin/ucm-gui" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/gui/app.py" ]]
 [[ -f "$MOCK_ROOT/usr/local/lib/ucm/gui/controller.py" ]]
+[[ -f "$MOCK_ROOT/usr/local/lib/ucm/gui/maintenance.py" ]]
 grep -Fx "Exec=/usr/local/bin/ucm-gui" "$MOCK_ROOT/usr/share/applications/org.giatti.UCM.desktop"
 install_ucm "$SCRIPT_DIR/ucm.sh" "$MOCK_ROOT" >/dev/null
 [[ -x "$MOCK_ROOT/usr/local/bin/ucm-gui" ]]

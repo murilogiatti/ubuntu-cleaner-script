@@ -18,11 +18,15 @@ jobs:
         run: python3 -I -B prune/planner.py --validate-catalog
       - name: Run tests
         run: |
-          chmod +x run_tests.sh ucm.sh install.sh uninstall.sh update.sh lib/user_maint.sh tests/*.sh
+          for path in run_tests.sh ucm.sh install.sh uninstall.sh update.sh lib/user_maint.sh prune/helper.sh gui/ucm-gui; do
+            test "$(git ls-files --stage -- "$path" | awk '{print $1}')" = 100755
+            test -x "$path"
+          done
           REQUIRE_BATS=1 ./run_tests.sh
       - name: ShellCheck
         run: |
           find . -name "*.sh" -exec shellcheck -x {} +
+          shellcheck gui/ucm-gui
   integration-hosted-vm:
     name: Integration / disposable Ubuntu VM
     runs-on: ubuntu-24.04
@@ -102,7 +106,7 @@ jobs:
       - name: State acceptance boundaries
         if: always()
         run: |
-          echo 'Real: installed CLI/helper under sudo, audit, plan, cache removal and irrecoverable rollback history, reversible file adapter.'
+          echo 'Real: installed CLI/helper under sudo, audit, plan, cache removal and irrecoverable rollback history, reversible file adapter, conventional diagnostics-only preview/run and protected report.'
           echo 'Fixtures: expired/reused authorization, synthetic cache archive and autostart; sudo substitutes interactive Polkit.'
           echo 'Not covered: real Timeshift, NVIDIA hardware, complete systemd lifecycle, interactive pkexec, full reversible batch.'
 
@@ -118,7 +122,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11
-      - name: Render four pages with mocked transport
+      - name: Confirm GUI dependencies already present after runner setup
+        run: |
+          source lib/common.sh
+          test -z "$(gui_missing_dependencies)"
+          ensure_gui_dependencies
+      - name: Render five pages with mocked transport
         run: |
           ADW_DEBUG_COLOR_SCHEME=prefer-light UCM_EXPECT_DARK=0 LANG=C.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py
           ADW_DEBUG_COLOR_SCHEME=prefer-dark UCM_EXPECT_DARK=1 LANGUAGE=pt_BR LANG=pt_BR.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/gui_smoke.py

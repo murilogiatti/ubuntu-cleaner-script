@@ -26,6 +26,7 @@ RUNS = Path("/var/lib/ucm/prune/runs")
 KEY = RUNS.parent / "plan-hmac.key"
 USED = RUNS.parent / "used-authorizations"
 SEAL_TTL = 900
+MAINTENANCE_TTL = 600
 LOCK = Path("/run/ucm.lock")
 CACHE = Path("/var/cache/apt/archives")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
@@ -688,7 +689,7 @@ def exclusive(lock=LOCK):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Refused("UCM maintenance or pruning already running") from None
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -829,6 +830,42 @@ def copy_to_user(uid, record):
     return os.waitpid(pid, 0)[1] == 0
 
 
+def seal_maintenance(envelope, uid, bridge, key, now=None):
+    require(type(envelope) is dict and set(envelope) == {"request", "preconditions"},
+            "Maintenance preview envelope required")
+    request = envelope["request"]
+    bridge.validate_request(request, execute=True)
+    require(bridge.capture_preconditions(request, uid) == envelope["preconditions"],
+            "Maintenance preconditions changed; repeat preview")
+    now = int(time.time()) if now is None else now
+    body = {"purpose": "maintenance", "request": request, "preconditions": envelope["preconditions"],
+            "authorization": {"uid": uid, "issued": now, "expires": now + MAINTENANCE_TTL,
+                              "nonce": secrets.token_hex(16)}}
+    return {**body, "mac": hmac.new(key, canonical(body), hashlib.sha256).hexdigest()}
+
+
+def verify_maintenance(sealed, uid, bridge, key, now=None):
+    require(type(sealed) is dict and set(sealed) == {"purpose", "request", "preconditions", "authorization", "mac"}
+            and sealed.get("purpose") == "maintenance", "Root-authenticated maintenance seal required")
+    body = {k: v for k, v in sealed.items() if k != "mac"}
+    mac = sealed["mac"]
+    require(type(mac) is str and HEX.fullmatch(mac) and hmac.compare_digest(
+            mac, hmac.new(key, canonical(body), hashlib.sha256).hexdigest()), "Maintenance authorization MAC mismatch")
+    auth = body["authorization"]
+    require(type(auth) is dict and set(auth) == {"uid", "issued", "expires", "nonce"}
+            and auth["uid"] == uid and type(auth["issued"]) is int and type(auth["expires"]) is int
+            and auth["expires"] - auth["issued"] == MAINTENANCE_TTL
+            and type(auth["nonce"]) is str and re.fullmatch(r"[a-f0-9]{32}", auth["nonce"]),
+            "Invalid maintenance authorization or caller")
+    now = int(time.time()) if now is None else now
+    require(auth["issued"] <= now <= auth["expires"], "Maintenance authorization expired")
+    request = body["request"]
+    bridge.validate_request(request, execute=True)
+    require(bridge.capture_preconditions(request, uid) == body["preconditions"],
+            "Maintenance preconditions changed; repeat preview")
+    return request
+
+
 def privileged(action):
     validate_installation()
     raw_uid = os.environ.get("PKEXEC_UID", "")
@@ -838,8 +875,25 @@ def privileged(action):
     os.environ.clear()
     os.environ.update(ENV)
     os.umask(0o077)
-    host = Host()
     request = read_json(sys.stdin.buffer)
+    if action in ("maintenance-seal", "maintenance"):
+        bridge_path = INSTALLED / "lib/maintenance_bridge.py"
+        protected(bridge_path)
+        spec = importlib.util.spec_from_file_location("ucm_maintenance_bridge", bridge_path)
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        bridge.validate_installed(protected)
+        # Same lock as timer/CLI/selective pruning, held through child completion.
+        with exclusive() as lock_fd:
+            private_history()
+            if action == "maintenance-seal":
+                print(json.dumps(seal_maintenance(request, uid, bridge, signing_key(create=True))))
+                return 0
+            validated = verify_maintenance(request, uid, bridge, signing_key())
+            run_id = uuid.uuid4().hex
+            consume_seal(request, run_id)
+            return bridge.execute_installed(validated, uid, protected, lock_fd, run_id)
+    host = Host()
     with exclusive():
         if action == "seal":
             verify_plan(request, uid, host)
@@ -883,7 +937,7 @@ def main():
             require(os.getuid() != 0, "plan as normal user")
             print(json.dumps(make_plan(read_json(sys.stdin.buffer), os.getuid(), Host()), ensure_ascii=False))
             return 0
-        if len(sys.argv) == 2 and sys.argv[1] in ("seal", "apply", "rollback"):
+        if len(sys.argv) == 2 and sys.argv[1] in ("seal", "apply", "rollback", "maintenance-seal", "maintenance"):
             return privileged(sys.argv[1])
         raise Refused("unsupported mode")
     except Exception as exc:

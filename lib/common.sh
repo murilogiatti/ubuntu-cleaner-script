@@ -4,7 +4,7 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="2.0.0"
+UCM_VERSION="2.1.0"
 export UCM_VERSION
 
 # Default installation paths (fixed relative to root_prefix in install/uninstall).
@@ -120,12 +120,43 @@ acquire_ucm_lock() {
         echo "Error: lock path '$lock_file' must not contain symlinks." >&2
         return 1
     fi
-    if ! { exec 9>>"$lock_file"; } 2>/dev/null; then
+    local inherited="${UCM_INHERITED_LOCK_FD:-}" path_meta fd_meta owner group mode links
+    if [[ -n "$inherited" ]]; then
+        # The protected helper passes its already-locked file description. Never
+        # skip flock or trust a descriptor just because an env variable exists.
+        [[ "$EUID" == 0 && "$inherited" =~ ^[0-9]+$ && "$inherited" -ge 3 && "$inherited" -le 1024 ]] || return 1
+        [[ "$lock_file" == /run/ucm.lock ]] || return 1
+        if ! { exec 9>&"$inherited"; } 2>/dev/null; then
+            echo "Error: invalid inherited maintenance lock." >&2
+            return 1
+        fi
+        if [[ "$inherited" != 9 ]]; then
+            exec {inherited}>&-
+        fi
+        unset UCM_INHERITED_LOCK_FD
+    elif ! { exec 9>>"$lock_file"; } 2>/dev/null; then
         echo "Error: unable to open lock file '$lock_file'." >&2
+        return 1
+    fi
+    # Bind this descriptor to the exact protected inode and validate its type.
+    if [[ ! -f "$lock_file" || -L "$lock_file" ]] ||
+        ! path_meta=$(stat -c '%d:%i:%u:%g:%a:%h' -- "$lock_file") ||
+        ! fd_meta=$(stat -Lc '%d:%i:%u:%g:%a:%h' -- "/proc/$$/fd/9") ||
+        [[ "$path_meta" != "$fd_meta" ]]; then
+        echo "Error: lock inode differs or is unsafe." >&2
+        exec 9>&-
+        return 1
+    fi
+    IFS=: read -r _ _ owner group mode links <<< "$path_meta"
+    if [[ "$owner" != 0 || "$group" != 0 || "$links" != 1 || ! "$mode" =~ ^[0-7]{3,4}$ ]] ||
+        (( (8#$mode & 0022) != 0 )); then
+        echo "Error: lock must be protected root-owned regular file." >&2
+        exec 9>&-
         return 1
     fi
     if ! flock -n 9; then
         echo "${MSG[lock_busy]:-Another UCM instance is already running.}" >&2
+        exec 9>&-
         return 1
     fi
     return 0
@@ -562,7 +593,7 @@ _validate_install_tree() {
         fi
     fi
     local rel
-    for rel in "var/lib/ucm" "var/lib/ucm/prune" "var/lib/ucm/prune/runs" "var/lib/ucm/prune/used-authorizations" "$UCM_LIB_REL/lib/prune_ops.sh" "$UCM_LIB_REL/lib/prune_audit.sh" "$UCM_LIB_REL/lib/gpu_health.sh" "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/gui" "$UCM_LIB_REL/gui/app.py" "$UCM_LIB_REL/gui/controller.py" "$UCM_GUI_BIN_REL" "$UCM_GUI_DESKTOP_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
+    for rel in "var/lib/ucm" "var/lib/ucm/prune" "var/lib/ucm/prune/runs" "var/lib/ucm/prune/used-authorizations" "$UCM_LIB_REL/lib/maintenance_bridge.py" "$UCM_LIB_REL/gui/maintenance.py" "$UCM_LIB_REL/lib/prune_ops.sh" "$UCM_LIB_REL/lib/prune_audit.sh" "$UCM_LIB_REL/lib/gpu_health.sh" "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/gui" "$UCM_LIB_REL/gui/app.py" "$UCM_LIB_REL/gui/controller.py" "$UCM_GUI_BIN_REL" "$UCM_GUI_DESKTOP_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
         local full="${root_prefix}/${rel}"
         if [[ -L "$full" ]] || path_has_symlink_component "$full" "$stop_at"; then
             echo "Error: installation path '$full' contains a symlink component." >&2
@@ -570,6 +601,44 @@ _validate_install_tree() {
         fi
     done
     return 0
+}
+
+# GUI dependencies (standard Ubuntu package names only).
+gui_missing_dependencies() {
+    local package
+    for package in python3-gi gir1.2-gtk-4.0 gir1.2-adw-1; do
+        if [[ "$(/usr/bin/dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" != "install ok installed" ]]; then
+            printf '%s\n' "$package"
+        fi
+    done
+}
+
+gui_confirm_dependencies() {
+    local answer
+    [[ -t 0 ]] || { echo "GUI dependencies missing; interactive confirmation required." >&2; return 1; }
+    read -r -p "Install ONLY the missing GUI packages and required dependencies? [y/N]: " answer || return 1
+    case "${answer,,}" in y|yes|s|sim) return 0;; *) return 1;; esac
+}
+
+gui_install_dependencies() {
+    /usr/bin/apt-get install -y --no-install-recommends --no-remove -- "$@"
+}
+
+gui_import_ready() {
+    /usr/bin/python3 -I -B -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1"); from gi.repository import Gtk, Adw'
+}
+
+ensure_gui_dependencies() {
+    local -a missing=()
+    mapfile -t missing < <(gui_missing_dependencies)
+    if (( ${#missing[@]} )); then
+        printf 'Missing GUI packages: %s\n' "${missing[*]}"
+        gui_confirm_dependencies || { echo "GUI installation cancelled; no packages installed." >&2; return 1; }
+        gui_install_dependencies "${missing[@]}" || return 1
+        mapfile -t missing < <(gui_missing_dependencies)
+        (( ${#missing[@]} == 0 )) || return 1
+    fi
+    gui_import_ready || { echo "GTK4/libadwaita could not be loaded; GUI not installed." >&2; return 1; }
 }
 
 # ---------------------------------------------------------------------------
@@ -595,19 +664,7 @@ install_ucm() {
     local gui=false
     if [[ "${3:-}" == --with-gui || -f "$root_prefix/$UCM_GUI_DESKTOP_REL" ]]; then
         gui=true
-        if [[ -z "$root_prefix" ]]; then
-            local package
-            for package in python3-gi gir1.2-gtk-4.0 gir1.2-adw-1; do
-                if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" != "install ok installed" ]]; then
-                    echo "GUI dependency missing: $package. Install dependencies explicitly, then retry with --with-gui." >&2
-                    return 1
-                fi
-            done
-            if ! /usr/bin/python3 -I -B -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1"); from gi.repository import Gtk, Adw' ; then
-                echo "GTK4/libadwaita could not be loaded; GUI not installed." >&2
-                return 1
-            fi
-        fi
+
     fi
 
     # Production destinations must already be trusted, or not yet exist.
@@ -637,6 +694,9 @@ install_ucm() {
             [[ ! -e "$target" ]] || [[ "$(stat -c %a -- "$target")" == 700 ]] || return 1
         done
     fi
+    if [[ "$gui" == true && -z "$root_prefix" ]]; then
+        ensure_gui_dependencies || return 1
+    fi
     install -d "${ownership[@]}" -m 700 "$root_prefix/var/lib/ucm" "$root_prefix/var/lib/ucm/prune" \
         "$root_prefix/var/lib/ucm/prune/runs" "$root_prefix/var/lib/ucm/prune/used-authorizations" || return 1
 
@@ -644,7 +704,7 @@ install_ucm() {
     mkdir -p "$(dirname "$lib_dir")" "$(dirname "$bin_path")" "$(dirname "$logrotate_path")" "$systemd_dir"
     install -d "${ownership[@]}" -m 755 "$lib_dir" "$lib_dir/lib" || return 1
     install -m 755 "${ownership[@]}" "$project_dir/ucm.sh" "$lib_dir/ucm.sh" || return 1
-    install -m 644 "${ownership[@]}" "$project_dir"/lib/*.sh "$lib_dir/lib/" || return 1
+    install -m 644 "${ownership[@]}" "$project_dir"/lib/*.sh "$project_dir/lib/maintenance_bridge.py" "$lib_dir/lib/" || return 1
     install -d "${ownership[@]}" -m 755 "$lib_dir/prune" || return 1
     install -m 644 "${ownership[@]}" "$project_dir/prune/catalog.json" "$project_dir/prune/planner.py" "$project_dir/prune/transaction.py" "$lib_dir/prune/" || return 1
     install -m 755 "${ownership[@]}" "$project_dir/prune/helper.sh" "$lib_dir/prune/helper.sh" || return 1
@@ -652,7 +712,7 @@ install_ucm() {
     install -m 644 "${ownership[@]}" "$project_dir/polkit/org.giatti.ucm.prune.policy" "$root_prefix/$UCM_POLICY_REL" || return 1
     if [[ "$gui" == true ]]; then
         install -d "${ownership[@]}" -m 755 "$lib_dir/gui" "$root_prefix/usr/local/bin" "$root_prefix/usr/share/applications" || return 1
-        install -m 644 "${ownership[@]}" "$project_dir/gui/app.py" "$project_dir/gui/controller.py" "$lib_dir/gui/" || return 1
+        install -m 644 "${ownership[@]}" "$project_dir/gui/app.py" "$project_dir/gui/controller.py" "$project_dir/gui/maintenance.py" "$lib_dir/gui/" || return 1
         install -m 755 "${ownership[@]}" "$project_dir/gui/ucm-gui" "$root_prefix/$UCM_GUI_BIN_REL" || return 1
         install -m 644 "${ownership[@]}" "$project_dir/gui/ucm.desktop" "$root_prefix/$UCM_GUI_DESKTOP_REL" || return 1
     fi

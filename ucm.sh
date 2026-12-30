@@ -570,7 +570,7 @@ if [[ -n "$REPORT_PATH" ]]; then
             echo "# UCM Maintenance Report"
             echo ""
             echo "- **Date:** $(date)"
-            echo "- **Version:** ${UCM_VERSION:-1.11.0}"
+            echo "- **Version:** ${UCM_VERSION:-2.1.0}"
             echo "- **User:** ${TARGET_USERS[*]:-<none>}"
             echo "- **Estimated Net Space Delta (/):** $RECLAIMED_SPACE"
             echo "- **Log Path:** $LOG_FILE"

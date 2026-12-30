@@ -6,6 +6,7 @@ no interactive Polkit. The root test harness explicitly substitutes only the
 authenticator and sets up controlled fixtures; it never alters production code.
 """
 import copy
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -330,6 +331,77 @@ def main():
         assert "seal" not in user and "plan" not in user and stat.S_IMODE(user_path.stat().st_mode) == 0o600
         print("5. PASS: root history HMAC/digest/receipt and ownership/modes, sanitized user copy")
         print("6. LIMITS: no interactive pkexec, NVIDIA GPU, real Timeshift, complete systemd lifecycle or full reversible batch. Expired/prior-use tokens are controlled root test fixtures. Existing mocked Bats cover these failure paths.")
+        # 2.1: installed conventional maintenance bridge, diagnostics-only.
+        # This does not update packages, clean caches or run any destructive stage.
+        bridge_path = INSTALLED / "lib/maintenance_bridge.py"
+        assert bridge_path.is_file()
+        preview_req = {"categories": ["diagnostics"], "language": "en", "confirmed": False}
+        preview_events = [json.loads(line) for line in command(
+            ["/usr/bin/python3", "-I", "-B", bridge_path, "preview"], json.dumps(preview_req)).splitlines()]
+        assert preview_events[-1]["type"] == "result" and preview_events[-1]["exit_code"] == 0
+        assert any("System Health Diagnostics" in e.get("text", "") for e in preview_events if e.get("type") == "line")
+        guard_request = [preview_req, {"categories": ["apt;id"], "language": "en", "confirmed": True}]
+        for invalid in guard_request:
+            denied = helper("maintenance-seal", invalid, expected=1)
+            assert "error" in denied
+            denied = helper("maintenance", invalid, expected=1)
+            assert "error" in denied
+        envelope = {"request": dict(preview_req, confirmed=True), "preconditions": preview_events[-1]["preconditions"]}
+        # A valid-looking draft whose state differs must not receive a seal.
+        wrong = copy.deepcopy(envelope)
+        wrong["preconditions"]["packages"] = "changed"
+        assert "preconditions changed" in helper("maintenance-seal", wrong, expected=1)["error"]
+        token = helper("maintenance-seal", envelope)
+        assert token["purpose"] == "maintenance"
+        tampered = copy.deepcopy(token)
+        tampered["request"]["categories"] = ["apt"]
+        assert "MAC mismatch" in helper("maintenance", tampered, expected=1)["error"]
+        before_diagnostics = package_fingerprint()
+
+        # Real shared lock on the hosted VM. The holder is synthetic and kills
+        # itself only after releasing the test handshake; do not stop APT.
+        holder_code = ("import fcntl,os,signal,sys; "
+                       "f=open('/run/ucm.lock','a'); fcntl.flock(f,fcntl.LOCK_EX); "
+                       "print('locked',flush=True); sys.stdin.readline(); os.kill(os.getpid(),signal.SIGKILL)")
+        holder = subprocess.Popen(["sudo", "-n", "/usr/bin/python3", "-I", "-B", "-c", holder_code],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            assert holder.stdout.readline().strip() == "locked"
+            busy = helper("maintenance", token, expected=1)
+            assert "already running" in busy["error"], busy
+            # Identical acquire_ucm_lock as weekly service, but only diagnostics.
+            cli_busy = subprocess.run(["sudo", "-n", CLI, "--yes", "--skip-apt", "--skip-snap",
+                                        "--skip-flatpak", "--skip-logs", "--skip-user"],
+                                       capture_output=True, text=True, timeout=30)
+            assert cli_busy.returncode == 1 and "already running" in (cli_busy.stdout + cli_busy.stderr).lower(), cli_busy
+            holder.communicate("crash\n", timeout=10)
+            assert holder.returncode != 0 and Path("/run/ucm.lock").is_file()
+        finally:
+            if holder.poll() is None:
+                holder.communicate("crash\n", timeout=10)
+        print("PASS: maintenance and conventional CLI/timer lock refuse an active holder; stale inode after crash is harmless")
+
+        # Send the exact same authenticated token simultaneously: only one
+        # diagnostic-only run may start. No retries on failed authorization.
+        def submit():
+            proc = subprocess.run(["sudo", "-n", "env", f"PKEXEC_UID={os.getuid()}", str(HELPER), "maintenance"],
+                                  input=json.dumps(token), capture_output=True, text=True, timeout=120)
+            return proc.returncode, [json.loads(line) for line in proc.stdout.splitlines()]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(submit) for _ in range(2)]
+            outcomes = [f.result() for f in futures]
+        assert sorted(rc for rc, _ in outcomes) == [0, 1], outcomes
+        result = next(events[-1] for rc, events in outcomes if rc == 0)
+        refused = next(events[-1] for rc, events in outcomes if rc == 1)
+        assert any(x in refused.get("error", "") for x in ("already consumed", "already running")), refused
+        assert "already consumed" in helper("maintenance", token, expected=1)["error"]
+        assert result["type"] == "result" and result["exit_code"] == 0 and result["categories"] == ["diagnostics"]
+        assert "System Health Diagnostics" in result["report"]
+        assert result["report_path"].startswith("/var/lib/ucm/maintenance/")
+        assert command(["sudo", "-n", "stat", "-c", "%u:%g:%a", Path(result["report_path"]).parent]).strip() == "0:0:700"
+        assert command(["sudo", "-n", "cat", Path("/var/lib/ucm/prune/used-authorizations") / token["authorization"]["nonce"]]).strip() == result["run_id"]
+        assert package_fingerprint() == before_diagnostics
+        print("7. PASS: installed conventional preview, state-bound seal, concurrent use/replay refused, diagnostic-only run and private report; package state unchanged")
         print("HOSTED VM ACCEPTANCE PASSED")
 
 
