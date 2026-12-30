@@ -17,7 +17,10 @@ process_is_running(){ return 0; }
 docker(){ echo "$*" >> "$root/docker"; return 0; }
 run_cmd_quiet(){ return 0; }
 DOCKER_HOST=tcp://example.invalid DOCKER_PRUNE=true clean_dev_cache "$home" || :
+if DOCKER_HOST=ssh://example.invalid DOCKER_CONTEXT=default docker_local_prune; then exit 1; fi
 test ! -e "$root/docker"
+docker(){ echo 'tcp://example.invalid'; }
+if DOCKER_HOST='' DOCKER_CONTEXT=remote docker_local_prune; then exit 1; fi
 test -f "$home/.gradle/caches/keep"
 test -f "$home/.cargo/registry/src/keep"
 mkdir -p "$root/prefix/usr/local/lib/ucm"
@@ -26,8 +29,10 @@ if install_ucm "$PWD/ucm.sh" "$root/prefix"; then exit 1; fi
 mkdir "$root/new"
 install_ucm "$PWD/ucm.sh" "$root/new"
 touch "$root/new/usr/local/lib/ucm/extra"
+echo local >> "$root/new/usr/local/lib/ucm/ucm.sh"
 uninstall_ucm "$root/new"
 test -f "$root/new/usr/local/lib/ucm/extra"
+grep -qx local "$root/new/usr/local/lib/ucm/ucm.sh"
 python3 -B - "$root" <<'PY'
 from pathlib import Path
 import os, sys

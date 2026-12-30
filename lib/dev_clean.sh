@@ -74,7 +74,11 @@ dev_idle() {
 
 docker_local_prune() {
     local endpoint
-    if [[ -n "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]]; then
+    if [[ -n "${DOCKER_HOST:-}" && -n "${DOCKER_CONTEXT:-}" ]]; then
+        echo "Skipping ambiguous Docker configuration." >&2
+        return 1
+    fi
+    if [[ -n "${DOCKER_HOST:-}" ]]; then
         endpoint="$DOCKER_HOST"
     else
         endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}') || return 1
@@ -86,7 +90,7 @@ docker_local_prune() {
     [[ -S "${endpoint#unix://}" && ! -L "${endpoint#unix://}" ]] || return 1
     local -a client=(env -u DOCKER_CONTEXT -u DOCKER_HOST docker --host "$endpoint")
     if [[ "${DRY_RUN:-false}" != true ]]; then
-        "${client[@]}" info &>/dev/null || return 1
+        timeout 20 "${client[@]}" info &>/dev/null || return 1
     fi
     run_cmd "${client[@]}" system prune -f
 }
