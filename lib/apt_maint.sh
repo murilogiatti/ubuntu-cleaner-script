@@ -28,7 +28,7 @@ apt_maintenance() {
         run_cmd apt-get purge -yq '~c' || ((failures++))
 
         if [[ -d "$sources_dir" && ! -L "$sources_dir" ]]; then
-            run_cmd find "$sources_dir" -xdev -maxdepth 1 -type f \( -name "*.bak" -o -name "*.curtin.orig" \) -delete || ((failures++))
+            confined_cleanup apt "$(dirname "$sources_dir")" "$sources_dir" || ((failures++))
         fi
     fi
 

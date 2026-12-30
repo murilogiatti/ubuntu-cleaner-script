@@ -15,7 +15,7 @@ log_vacuum() {
     local crash_dir
     for crash_dir in /var/crash /var/lib/systemd/coredump; do
         if [[ -d "$crash_dir" && ! -L "$crash_dir" ]]; then
-            run_cmd find "$crash_dir" -xdev -mindepth 1 -type f -mtime +7 -delete || ((failures++))
+            confined_cleanup logs /var "$crash_dir" || ((failures++))
         fi
     done
 

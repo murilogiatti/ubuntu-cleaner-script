@@ -466,6 +466,8 @@ class Window(Adw.ApplicationWindow):
         p.append(controls)
         if self.maint.latest_result:
             state = tr("Execution exit: ", "Resultado (código de saída): ") + str(self.maint.latest_result.get("exit_code"))
+            if self.maint.latest_result.get("exit_code") == 3:
+                state = tr("Partial completion. Check log.", "Conclusão parcial. Consulte o log.")
         elif self.maint.preview_result is not None:
             state = tr("Preview exit: ", "Prévia (código de saída): ") + str(self.maint.preview_result.get("exit_code"))
         else:
@@ -749,6 +751,8 @@ class Window(Adw.ApplicationWindow):
                 date = tr("Unknown date", "Data desconhecida")
             b.append(label(f"{date} · {localized(r['status'])}", "heading"))
             b.append(label(r["run_id"], "dim-label"))
+            if not r["steps"] and (r.get("archives") or r.get("snapshot_tag")):
+                b.append(label(tr("Check staged archives and snapshot tag: ", "Confira pacotes locais e etiqueta do snapshot: ") + str(r.get("snapshot_tag") or "—"), "warning"))
             if r.get("snapshot_id"):
                 b.append(label("Snapshot: " + str(r["snapshot_id"])))
             for step in r["steps"]:

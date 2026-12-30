@@ -77,6 +77,7 @@ export DRY_RUN DOCKER_PRUNE PODMAN_PRUNE PODMAN_PRUNE_CONTAINERS VACUUM_AGENT_DB
 set_locale_messages
 
 failures=0
+dev_partial=false
 
 # Optional tool & skill updates (explicit opt-in via --update-tools)
 if [[ "$UPDATE_TOOLS" == true ]]; then
@@ -110,7 +111,7 @@ fi
 
 # Developer Caches
 if [[ "$SKIP_DEV" != true ]]; then
-    clean_dev_cache "$TARGET_HOME" || ((failures++))
+    clean_dev_cache "$TARGET_HOME" || dev_partial=true
 fi
 
 # Browser Caches (skips families with running browser processes)
@@ -138,4 +139,5 @@ fi
 if (( failures > 0 )); then
     exit 1
 fi
+[[ "$dev_partial" == false ]] || exit 3
 exit 0

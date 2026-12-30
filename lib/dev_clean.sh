@@ -63,6 +63,34 @@ _clean_electron_app() {
     (( rc != 1 ))
 }
 
+dev_idle() {
+    local rc=0
+    process_is_running "$1" || rc=$?
+    if (( rc != 1 )); then
+        echo "Skipping $2 (busy or process inspection unavailable)." >&2
+        return 1
+    fi
+}
+
+docker_local_prune() {
+    local endpoint
+    if [[ -n "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]]; then
+        endpoint="$DOCKER_HOST"
+    else
+        endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}') || return 1
+    fi
+    case "$endpoint" in
+        unix:///var/run/docker.sock|unix:///run/docker.sock|unix:///run/user/"$EUID"/docker.sock) ;;
+        *) echo "Skipping unverified Docker endpoint." >&2; return 1 ;;
+    esac
+    [[ -S "${endpoint#unix://}" && ! -L "${endpoint#unix://}" ]] || return 1
+    local -a client=(env -u DOCKER_CONTEXT -u DOCKER_HOST docker --host "$endpoint")
+    if [[ "${DRY_RUN:-false}" != true ]]; then
+        "${client[@]}" info &>/dev/null || return 1
+    fi
+    run_cmd "${client[@]}" system prune -f
+}
+
 clean_dev_cache() {
     local user_home="$1"
     local HOME="$user_home"
@@ -78,60 +106,56 @@ clean_dev_cache() {
     echo "$dev_msg"
 
     # 1. Native CLI cache clean commands (visible in DRY_RUN, quiet in real run)
-    local used_uv_prune=false
-    if command -v uv &>/dev/null; then
-        used_uv_prune=true
-        run_cmd_quiet uv cache prune || echo "Warning: 'uv cache prune' returned non-zero." >&2
-    fi
-    if command -v pip &>/dev/null; then
-        run_cmd_quiet pip cache purge || echo "Warning: 'pip cache purge' returned non-zero." >&2
-    fi
-    if command -v npm &>/dev/null; then
-        run_cmd_quiet npm cache clean --force || echo "Warning: 'npm cache clean' returned non-zero." >&2
-    fi
-    # Only run pnpm store prune when an actual pnpm store exists (avoids broken Corepack shims
-    # and prevents Corepack network downloads via COREPACK_ENABLE_NETWORK=0).
-    if command -v pnpm &>/dev/null; then
-        if is_safe_dir_under "$user_home" "$user_home/.local/share/pnpm/store" \
-            || is_safe_dir_under "$user_home" "$user_home/.pnpm-store"; then
-            if [[ "${DRY_RUN:-false}" == true ]]; then
-                run_cmd pnpm store prune
-            else
-                COREPACK_ENABLE_NETWORK=0 run_cmd_quiet pnpm store prune || echo "Warning: 'pnpm store prune' returned non-zero." >&2
-            fi
+    local -a dev_cache_dirs=()
+    local python_idle=false node_idle=false go_idle=false
+    if dev_idle '(uv|pip[0-9.]*|python[0-9.]*|poetry|pdm|ruff|mypy|pre-commit)($| )' Python; then
+        python_idle=true
+        dev_cache_dirs+=("$user_home"/.cache/{pip,pypoetry/cache,pypoetry/artifacts,pdm,ruff,mypy,pre-commit})
+        if ! command -v uv &>/dev/null; then
+            dev_cache_dirs+=("$user_home/.cache/uv")
         fi
     fi
-    if command -v go &>/dev/null; then
-        run_cmd_quiet go clean -cache || echo "Warning: 'go clean -cache' returned non-zero." >&2
+    if dev_idle '(npm|node|pnpm|yarn|bun|npx)($| )' Node; then
+        node_idle=true
+        dev_cache_dirs+=("$user_home"/.npm/{_cacache,_npx} "$user_home"/.cache/{node-gyp,electron,yarn,pnpm} "$user_home/.bun/install/cache")
+    fi
+    if dev_idle '(go|gopls)($| )' Go; then
+        go_idle=true
+        dev_cache_dirs+=("$user_home/.cache/go-build")
+    fi
+    if dev_idle '(cargo|rustc|rust-analyzer)($| )' Rust; then
+        dev_cache_dirs+=("$user_home"/.cargo/registry/{cache,src})
+    fi
+    if dev_idle '(gradle|gradlew|java|mvn|mvnw)($| )' JVM; then
+        dev_cache_dirs+=("$user_home/.gradle/caches" "$user_home/.m2/repository/.cache")
     fi
 
-    # 2. Vectorized batch emptying of non-Electron volatile developer cache dirs
-    local dev_cache_dirs=(
-        "$user_home/.cache/pip"
-        "$user_home/.cache/pypoetry/cache"
-        "$user_home/.cache/pypoetry/artifacts"
-        "$user_home/.cache/pdm"
-        "$user_home/.cache/ruff"
-        "$user_home/.cache/mypy"
-        "$user_home/.cache/pre-commit"
-        "$user_home/.npm/_cacache"
-        "$user_home/.npm/_npx"
-        "$user_home/.cache/node-gyp"
-        "$user_home/.cache/electron"
-        "$user_home/.cache/yarn"
-        "$user_home/.cache/pnpm"
-        "$user_home/.bun/install/cache"
-        "$user_home/.cargo/registry/cache"
-        "$user_home/.cargo/registry/src"
-        "$user_home/.cargo/.package-cache"
-        "$user_home/.cache/go-build"
-        "$user_home/.gradle/caches"
-        "$user_home/.gradle/daemon"
-        "$user_home/.m2/repository/.cache"
-    )
-    if [[ "$used_uv_prune" != true ]]; then
-        dev_cache_dirs+=("$user_home/.cache/uv")
-    fi
+    local tool enabled cache
+    local -a args
+    for tool in uv pip npm pnpm go; do
+        command -v "$tool" &>/dev/null || continue
+        case "$tool" in
+            uv) cache="$HOME/.cache/uv"; enabled=$python_idle; args=(cache prune) ;;
+            pip) cache="$HOME/.cache/pip"; enabled=$python_idle; args=(cache purge) ;;
+            npm) cache="$HOME/.npm"; enabled=$node_idle; args=(cache clean --force) ;;
+            pnpm)
+                enabled=$node_idle
+                cache="$HOME/.local/share/pnpm/store"
+                [[ -d "$cache" ]] || cache="$HOME/.pnpm-store"
+                is_safe_dir_under "$user_home" "$cache" || continue
+                args=(store prune) ;;
+            go) cache="$HOME/.cache/go-build"; enabled=$go_idle; args=(clean -cache) ;;
+        esac
+        [[ "$enabled" == true ]] || continue
+        if ! /usr/bin/python3 -I -B "$UCM_LIB_BASE/confined.py" probe "$HOME" "$cache"; then
+            echo "Skipping unsafe $tool cache." >&2
+            continue
+        fi
+        if ! UV_CACHE_DIR="$cache" PIP_CACHE_DIR="$cache" npm_config_cache="$cache" GOCACHE="$cache" COREPACK_ENABLE_NETWORK=0 run_cmd_quiet "$tool" "${args[@]}"; then
+            echo "Warning: $tool cache maintenance failed." >&2
+            ((failures+=1))
+        fi
+    done
 
     local rc=0
     batch_empty_dirs "${dev_cache_dirs[@]}" || rc=$?
@@ -189,7 +213,7 @@ clean_dev_cache() {
         local stale_dir
         while IFS= read -r -d '' stale_dir; do
             if is_safe_dir_under "$user_home" "$stale_dir"; then
-                run_cmd find "$stale_dir" -xdev -delete || ((failures++))
+                confined_cleanup tree "$user_home" "$stale_dir" || ((failures++))
             fi
         done < <(find "$user_home/.cache/codex-runtimes" -xdev -mindepth 1 -maxdepth 1 -type d -name "codex-runtime-install-*" -mtime +1 -print0 2>/dev/null)
     fi
@@ -220,7 +244,7 @@ clean_dev_cache() {
                             mapfile -d '' -t sorted_old < <(printf '%s\0' "${old_releases[@]}" | sort -z -V)
                             local idx
                             for (( idx = 0; idx < ${#sorted_old[@]} - 1; idx++ )); do
-                                run_cmd find "${sorted_old[idx]}" -xdev -delete || ((failures++))
+                                confined_cleanup tree "$user_home" "${sorted_old[idx]}" || ((failures++))
                             done
                         fi
                     fi
@@ -255,18 +279,13 @@ clean_dev_cache() {
 
     # 7. Broken symlinks in ~/.local/bin (opt-in only)
     if [[ "${CLEAN_BROKEN_LINKS:-false}" == true ]] && is_safe_dir_under "$user_home" "$user_home/.local/bin"; then
-        run_cmd find "$user_home/.local/bin" -xdev -maxdepth 1 -xtype l -delete || ((failures++))
+        confined_cleanup links "$user_home" "$user_home/.local/bin" || ((failures++))
     fi
 
     # 8. Docker Prune (strictly opt-in via --docker-prune)
     if [[ "${DOCKER_PRUNE:-false}" == true ]] && command -v docker &>/dev/null; then
-        if [[ "${DRY_RUN:-false}" == true ]]; then
-            echo "$docker_msg"
-            run_cmd docker system prune -f
-        elif docker info &>/dev/null; then
-            echo "$docker_msg"
-            run_cmd docker system prune -f || ((failures++))
-        fi
+        echo "$docker_msg"
+        docker_local_prune || ((failures+=1))
     fi
 
     # 9. Podman Rootless Prune (strictly opt-in; NEVER -a, NEVER --volumes, local storage only)

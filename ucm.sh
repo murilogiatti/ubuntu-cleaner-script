@@ -290,6 +290,7 @@ fi
 REPORT_SUMMARY=()
 STAGE_DELTAS=()
 STEP_FAILURES=0
+PARTIALS=0
 
 _record_stage_delta() {
     local stage_label="$1"
@@ -488,6 +489,14 @@ if [[ "$SKIP_USER" != true && ${#TARGET_USERS[@]} -gt 0 ]]; then
                     _record_stage_delta "User ($curr_user)" "$_stage_before" "ok"
                 fi
             else
+                if [[ $? == 3 ]]; then
+                    echo "Partial maintenance / Manutenção parcial: $curr_user" >&2
+                    REPORT_SUMMARY+=("User-level maintenance for $curr_user PARTIAL (developer tools)")
+                    _record_stage_delta "User ($curr_user)" "$_stage_before" "partial"
+                    ((STEP_FAILURES++))
+                    ((PARTIALS++))
+                    continue
+                fi
                 echo "Error: User-level maintenance for $curr_user encountered failures." >&2
                 REPORT_SUMMARY+=("User-level maintenance for $curr_user FAILED")
                 _record_stage_delta "User ($curr_user)" "$_stage_before" "FAILED"
@@ -570,7 +579,7 @@ if [[ -n "$REPORT_PATH" ]]; then
             echo "# UCM Maintenance Report"
             echo ""
             echo "- **Date:** $(date)"
-            echo "- **Version:** ${UCM_VERSION:-2.2.0}"
+            echo "- **Version:** ${UCM_VERSION:-2.2.1}"
             echo "- **User:** ${TARGET_USERS[*]:-<none>}"
             echo "- **Estimated Net Space Delta (/):** $RECLAIMED_SPACE"
             echo "- **Log Path:** $LOG_FILE"
@@ -625,6 +634,7 @@ if [[ -n "$REPORT_PATH" ]]; then
 fi
 
 if (( STEP_FAILURES > 0 )); then
+    (( PARTIALS == STEP_FAILURES )) && exit 3
     exit 1
 fi
 exit 0

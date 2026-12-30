@@ -124,7 +124,8 @@ def root_main(operation):
         folder = RUNS / run_id
         record_path = folder / "record.json"
         tx.protected(record_path)
-        record = json.loads(record_path.read_text())
+        with record_path.open("rb") as stream:
+            record = tx.read_record(stream)
         key_stat = tx.KEY.stat()
         assert (key_stat.st_uid, key_stat.st_gid, stat.S_IMODE(key_stat.st_mode)) == (0, 0, 0o600)
         assert stat.S_IMODE(RUNS.stat().st_mode) == 0o700

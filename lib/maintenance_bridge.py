@@ -23,7 +23,7 @@ CATEGORIES = ("apt", "snap", "flatpak", "logs", "user", "dev", "gpu", "trash", "
 FLAGS = {key: "--skip-" + key for key in CATEGORIES}
 USER_CHILDREN = {"dev", "gpu", "trash"}
 # Only these fixed installed modules can be sourced by this invocation.
-MODULES = ("common.sh", "apt_maint.sh", "snap_clean.sh", "log_vacuum.sh",
+MODULES = ("common.sh", "confined.py", "apt_maint.sh", "snap_clean.sh", "log_vacuum.sh",
            "run_as_user.sh", "system_extra.sh", "diagnostics.sh", "user_maint.sh",
            "browser_cache.sh", "thumbnail.sh", "dev_clean.sh", "gpu_cache.sh")
 MAX_REQUEST = 16 * 1024

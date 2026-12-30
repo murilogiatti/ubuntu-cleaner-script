@@ -1,0 +1,95 @@
+{
+  "gui/app.py": [
+    "18a8830239f53eb2f29582dcd445b3adfc33b75f20a5147dba32ac01dad9a418"
+  ],
+  "gui/controller.py": [
+    "159ca03ef313d6cab4f6c78e72c798f191bb885986a8996419bfea9e8ea50d77"
+  ],
+  "gui/maintenance.py": [
+    "ca7a3d89446c01b1bf94fd92d3d1ff4af79da8d28afb30b1759256c331681372"
+  ],
+  "gui/ucm-gui": [
+    "008b87796a63809a5fce64d701544eae6651d86ba4fafff36f5594038ffdfa9b"
+  ],
+  "gui/ucm.desktop": [
+    "96b045cb23a66da130cd6bd8809dad16ac76f6d638ad4f0cbd07317d79d996a8"
+  ],
+  "lib/apt_maint.sh": [
+    "10967a49addd82ee88789e9868f31517adef0d06d180844243f6abb503a0b6b2"
+  ],
+  "lib/browser_cache.sh": [
+    "795396895a9d2e2db531fca8470382e4dd4f03a544b55ffb3783c82e28a2ef76",
+    "87b480042ffeb9ea5ce19ab7b09c1fb938aa8d7cf8398ff03aab33c4c94b1538"
+  ],
+  "lib/common.sh": [
+    "06db3fcc05250d1df1475b614bbfef466f8ec2271d4ac5fa81ebf39ac133a1c8",
+    "cf341b76609822a6f8ccb3ff41036d069fcf1854bd3583eb8da7d1f7011d48c8"
+  ],
+  "lib/dev_clean.sh": [
+    "52c1f9ea895f670479b98e8acd7ddf35192b2dcd2302e031c2edaabd07af8119"
+  ],
+  "lib/diagnostics.sh": [
+    "3158ea33d41a1417b83e0d999981ac039101f0c57a3abfc40bcde76089a63cfd"
+  ],
+  "lib/gpu_cache.sh": [
+    "d0a3ba6256016f3b1fc47125062e239a2950c55d946c2a62284fa3e8159bf119"
+  ],
+  "lib/gpu_health.sh": [
+    "236188044b16f9e2aef5f41aeabc1f13b30c4c64c789036b5661b6c3c6bfb587"
+  ],
+  "lib/log_vacuum.sh": [
+    "4643b8a1e70342c19f38fcb5d81e05f2bdcd494ab9dfead5976d94a1b4b35970"
+  ],
+  "lib/maintenance_bridge.py": [
+    "73a3f98b5144798cb1c5c616da7ee4d24618d1d258c9cf9a545aa06d96e1429e"
+  ],
+  "lib/prune_audit.sh": [
+    "66db117dfe40234cf7281e94ebf70efb8628f45409a69623e362a3541ee5e559"
+  ],
+  "lib/prune_ops.sh": [
+    "e980c65b4c991fd0bdcfd1a2dc58364e73abcc333337cbb99439033f3ebaf6bb"
+  ],
+  "lib/run_as_user.sh": [
+    "f859369bf3a3150b8d3263192eaf82bffd4c5e08a1e8bdc9532b2864f17b893e"
+  ],
+  "lib/snap_clean.sh": [
+    "304ae5dcbce7faca6e1ab2e51ef268721513a7692102c23590ef903e37e94af5"
+  ],
+  "lib/system_extra.sh": [
+    "4597c19b8f6a17f75ab9024223d733dfc2c0141d7db999b736e92705c861f295"
+  ],
+  "lib/thumbnail.sh": [
+    "f7551ff0827577293ad69ae81498216c0a7116a3fba22bd07d9de3419ed3980c"
+  ],
+  "lib/user_maint.sh": [
+    "f4bf7320a7dfc91aad97b861e56f3897beef602a17f2d4f7253a21edecfc0cb7"
+  ],
+  "logrotate_ucm": [
+    "546f392a40a47d21aa95279ab94fc6643aef6e08b95bbe2ec51380945af1bad3"
+  ],
+  "polkit/org.giatti.ucm.prune.policy": [
+    "67cf093d320ed220bf422279f4615fad454c50079ae97e12488673c8f9d90a60"
+  ],
+  "prune/catalog.json": [
+    "efca0c0526f385609cf240d24736262aaa16dca2b50dc856667c1ddde96fcc1a"
+  ],
+  "prune/helper.sh": [
+    "457b72082d3edd840ff42ba1d2b27e4cbda09e34199ebb969e8e3b856d217905"
+  ],
+  "prune/planner.py": [
+    "7d1ebcaa5ab3b8a1b85e3e55637de3efd96278185826593650098c20b28482a2"
+  ],
+  "prune/transaction.py": [
+    "5fabc6b32f38cfa384e09c453d078c34cd8ac45593975b2e71d4eec3095377f9"
+  ],
+  "systemd/ucm.service": [
+    "e5bd5ab40a2664ba28642c9308d06306a670d49648c80d1ca385a1fb493e67bd"
+  ],
+  "systemd/ucm.timer": [
+    "b37a803d3a40ca13e0539c8a9dfb51518d793dffdb007bcaa567145672683998"
+  ],
+  "ucm.sh": [
+    "9b2892c95c79572c303da1119ecc0e88b7570b439e1cd545e7be0290270f790b",
+    "b56272930b109d4f3bd1c76fb902a9e70d24f4fdf2a67818bbba292f9441de6d"
+  ]
+}
