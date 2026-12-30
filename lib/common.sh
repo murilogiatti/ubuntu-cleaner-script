@@ -4,7 +4,7 @@
 
 # Script version – keep in sync with README
 # shellcheck disable=SC2034
-UCM_VERSION="2.2.0"
+UCM_VERSION="2.2.1"
 export UCM_VERSION
 
 # Default installation paths (fixed relative to root_prefix in install/uninstall).
@@ -420,10 +420,14 @@ run_cmd_quiet() {
 }
 
 # ---------------------------------------------------------------------------
-# batch_empty_dirs: Data-Oriented vectorized directory contents cleanup.
-# Filters existing non-symlink directories (with confinement check if
-# UCM_CONFINEMENT_BASE is set) and executes `find -xdev -mindepth 1 -delete`,
-# which enforces -xdev across the entire subtree without invoking rm -rf.
+UCM_LIB_BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+confined_cleanup() {
+    run_cmd /usr/bin/python3 -I -B "$UCM_LIB_BASE/confined.py" "$@"
+}
+mount_safe() {
+    /usr/bin/python3 -I -B "$UCM_LIB_BASE/confined.py" check "$@"
+}
+
 # Return codes:
 #   0 = at least one directory existed and cleanup succeeded
 #   2 = no target directories existed (nothing to do, not an error)
@@ -441,7 +445,7 @@ batch_empty_dirs() {
     if [[ ${#existing[@]} -eq 0 ]]; then
         return 2
     fi
-    if run_cmd find "${existing[@]}" -xdev -mindepth 1 -delete; then
+    if confined_cleanup "${UCM_BATCH_MODE:-batch}" "${base:-/}" "${existing[@]}"; then
         return 0
     fi
     return 1
@@ -478,7 +482,9 @@ process_is_running() {
         return 2
     fi
     local rc=0
-    pgrep -u "$(id -u)" -f "$pattern" &>/dev/null || rc=$?
+    local boundary='(^|/)'
+    pattern="${pattern//"$boundary"/}"
+    pgrep -u "$(id -u)" -f "^([^ ]*/)?($pattern)" &>/dev/null || rc=$?
     if (( rc == 0 )); then
         return 0
     elif (( rc == 1 )); then
@@ -568,41 +574,6 @@ format_reclaimed_space() {
 }
 
 # ---------------------------------------------------------------------------
-# _ucm_resolve_prefix: normalize root prefix ("" for /, or absolute dir).
-# ---------------------------------------------------------------------------
-_ucm_resolve_prefix() {
-    local prefix="${1:-/}"
-    if [[ "$prefix" == "/" ]]; then
-        echo ""
-    else
-        echo "${prefix%/}"
-    fi
-}
-
-# ---------------------------------------------------------------------------
-# _validate_install_tree: ensure no target or intermediate directory inside
-# root_prefix is a symlink before touching any file.
-# ---------------------------------------------------------------------------
-_validate_install_tree() {
-    local root_prefix="$1"
-    local stop_at="${root_prefix:-/}"
-    if [[ -n "$root_prefix" ]]; then
-        if [[ -L "$root_prefix" ]] || path_has_symlink_component "$root_prefix" "/"; then
-            echo "Error: installation root '$root_prefix' must not contain symlinks." >&2
-            return 1
-        fi
-    fi
-    local rel
-    for rel in "var/lib/ucm" "var/lib/ucm/prune" "var/lib/ucm/prune/runs" "var/lib/ucm/prune/used-authorizations" "$UCM_LIB_REL/lib/maintenance_bridge.py" "$UCM_LIB_REL/gui/maintenance.py" "$UCM_LIB_REL/lib/prune_ops.sh" "$UCM_LIB_REL/lib/prune_audit.sh" "$UCM_LIB_REL/lib/gpu_health.sh" "$UCM_LIB_REL" "$UCM_LIB_REL/lib" "$UCM_LIB_REL/prune" "$UCM_LIB_REL/prune/catalog.json" "$UCM_LIB_REL/prune/planner.py" "$UCM_LIB_REL/prune/transaction.py" "$UCM_LIB_REL/prune/helper.sh" "$UCM_POLICY_REL" "$UCM_LIB_REL/gui" "$UCM_LIB_REL/gui/app.py" "$UCM_LIB_REL/gui/controller.py" "$UCM_GUI_BIN_REL" "$UCM_GUI_DESKTOP_REL" "$UCM_LIB_REL/$UCM_MARKER_FILE" "$UCM_BIN_REL" "$UCM_CRON_REL" "$UCM_LEGACY_CRON_REL" "$UCM_LOGROTATE_REL" "$UCM_SYSTEMD_REL" "$UCM_DEFAULT_LOG_REL"; do
-        local full="${root_prefix}/${rel}"
-        if [[ -L "$full" ]] || path_has_symlink_component "$full" "$stop_at"; then
-            echo "Error: installation path '$full' contains a symlink component." >&2
-            return 1
-        fi
-    done
-    return 0
-}
-
 # GUI dependencies (standard Ubuntu package names only).
 gui_missing_dependencies() {
     local package
@@ -645,181 +616,26 @@ ensure_gui_dependencies() {
 # install_ucm: install UCM into fixed paths under root_prefix (default /).
 # ---------------------------------------------------------------------------
 install_ucm() {
-    local src="$1"
-    local root_prefix
-    root_prefix="$(_ucm_resolve_prefix "${2:-/}")"
-    local project_dir
-    project_dir="$(cd "$(dirname "$src")" && pwd)"
-
-    _validate_install_tree "$root_prefix" || return 1
-
-    local lib_dir="${root_prefix}/${UCM_LIB_REL}"
-    local bin_path="${root_prefix}/${UCM_BIN_REL}"
-    local cron_path="${root_prefix}/${UCM_CRON_REL}"
-    local legacy_cron="${root_prefix}/${UCM_LEGACY_CRON_REL}"
-    local logrotate_path="${root_prefix}/${UCM_LOGROTATE_REL}"
-    local systemd_dir="${root_prefix}/${UCM_SYSTEMD_REL}"
-
-    # GUI is opt-in on a new install; preserve an existing GUI on upgrades.
-    local gui=false
-    if [[ "${3:-}" == --with-gui || -f "$root_prefix/$UCM_GUI_DESKTOP_REL" ]]; then
-        gui=true
-
-    fi
-
-    # Production destinations must already be trusted, or not yet exist.
-    # Test prefixes are isolated fixtures; never chown outside a real install.
-    local -a ownership=()
-    local target meta owner group mode
-    if [[ -z "$root_prefix" ]]; then
-        [[ "$EUID" -eq 0 ]] || return 1
-        ownership=(-o root -g root)
-        local -a gui_targets=()
-        if [[ "$gui" == true ]]; then
-            gui_targets=(/usr/local/bin /usr/share/applications "$lib_dir/gui")
-        fi
-        for target in / /usr /usr/local /usr/local/lib "$lib_dir" "$lib_dir/lib" "$lib_dir/prune" "${gui_targets[@]}" \
-            /usr/share /usr/share/polkit-1 /usr/share/polkit-1/actions /var /var/lib \
-            /var/lib/ucm /var/lib/ucm/prune /var/lib/ucm/prune/runs /var/lib/ucm/prune/used-authorizations; do
-            [[ ! -L "$target" ]] || return 1
-            [[ -e "$target" ]] || continue
-            [[ -d "$target" ]] || return 1
-            meta=$(stat -c '%u %g %a' -- "$target") || return 1
-            read -r owner group mode <<< "$meta"
-            [[ "$owner" == 0 && "$group" == 0 && "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
-            (( (8#$mode & 0022) == 0 )) || return 1
-        done
-        # History is never made accessible to other users, even for upgrades.
-        for target in /var/lib/ucm /var/lib/ucm/prune /var/lib/ucm/prune/runs /var/lib/ucm/prune/used-authorizations; do
-            [[ ! -e "$target" ]] || [[ "$(stat -c %a -- "$target")" == 700 ]] || return 1
-        done
-    fi
-    if [[ "$gui" == true && -z "$root_prefix" ]]; then
-        ensure_gui_dependencies || return 1
-    fi
-    install -d "${ownership[@]}" -m 700 "$root_prefix/var/lib/ucm" "$root_prefix/var/lib/ucm/prune" \
-        "$root_prefix/var/lib/ucm/prune/runs" "$root_prefix/var/lib/ucm/prune/used-authorizations" || return 1
-
-    echo "Installing UCM application to $lib_dir..."
-    mkdir -p "$(dirname "$lib_dir")" "$(dirname "$bin_path")" "$(dirname "$logrotate_path")" "$systemd_dir"
-    install -d "${ownership[@]}" -m 755 "$lib_dir" "$lib_dir/lib" || return 1
-    install -m 755 "${ownership[@]}" "$project_dir/ucm.sh" "$lib_dir/ucm.sh" || return 1
-    install -m 644 "${ownership[@]}" "$project_dir"/lib/*.sh "$project_dir/lib/maintenance_bridge.py" "$lib_dir/lib/" || return 1
-    install -d "${ownership[@]}" -m 755 "$lib_dir/prune" || return 1
-    install -m 644 "${ownership[@]}" "$project_dir/prune/catalog.json" "$project_dir/prune/planner.py" "$project_dir/prune/transaction.py" "$lib_dir/prune/" || return 1
-    install -m 755 "${ownership[@]}" "$project_dir/prune/helper.sh" "$lib_dir/prune/helper.sh" || return 1
-    install -d "${ownership[@]}" -m 755 "$root_prefix/usr/share/polkit-1/actions" || return 1
-    install -m 644 "${ownership[@]}" "$project_dir/polkit/org.giatti.ucm.prune.policy" "$root_prefix/$UCM_POLICY_REL" || return 1
-    if [[ "$gui" == true ]]; then
-        install -d "${ownership[@]}" -m 755 "$lib_dir/gui" "$root_prefix/usr/local/bin" "$root_prefix/usr/share/applications" || return 1
-        install -m 644 "${ownership[@]}" "$project_dir/gui/app.py" "$project_dir/gui/controller.py" "$project_dir/gui/maintenance.py" "$lib_dir/gui/" || return 1
-        install -m 755 "${ownership[@]}" "$project_dir/gui/ucm-gui" "$root_prefix/$UCM_GUI_BIN_REL" || return 1
-        install -m 644 "${ownership[@]}" "$project_dir/gui/ucm.desktop" "$root_prefix/$UCM_GUI_DESKTOP_REL" || return 1
-    fi
-    if [[ -f "$lib_dir/lib/user_maint.sh" ]]; then
-        chmod 755 "$lib_dir/lib/user_maint.sh"
-    fi
-    printf 'version=%s\n' "$UCM_VERSION" > "$lib_dir/$UCM_MARKER_FILE"
-    chmod 644 "$lib_dir/$UCM_MARKER_FILE"
-
-    if [[ -f "$project_dir/logrotate_ucm" ]]; then
-        install -m 644 "$project_dir/logrotate_ucm" "$logrotate_path"
-    fi
-
-    cat > "$bin_path" <<'EOF'
-#!/usr/bin/env bash
-exec /usr/local/lib/ucm/ucm.sh "$@"
-EOF
-    chmod 755 "$bin_path"
-
-    local use_systemd=false
-    if [[ -f "$project_dir/systemd/ucm.service" && -f "$project_dir/systemd/ucm.timer" ]]; then
-        install -m 644 "$project_dir/systemd/ucm.service" "$systemd_dir/ucm.service"
-        install -m 644 "$project_dir/systemd/ucm.timer" "$systemd_dir/ucm.timer"
-        if [[ -z "$root_prefix" && -d /run/systemd/system ]] && command -v systemctl &>/dev/null; then
-            if systemctl daemon-reload && systemctl enable --now ucm.timer; then
-                use_systemd=true
-                echo "Systemd timer (ucm.timer) enabled and started successfully."
-            else
-                echo "Warning: failed to enable systemd timer; falling back to cron." >&2
-            fi
+    local prefix="${2:-/}" gui="${3:-}"
+    if [[ "$prefix" == / ]]; then
+        require_root
+        acquire_ucm_lock || return 1
+        if [[ "$gui" == --with-gui || -f "/$UCM_GUI_DESKTOP_REL" ]]; then
+            ensure_gui_dependencies || return 1
         fi
     fi
-
-    # Install cron fallback ONLY when systemd timer was not enabled
-    rm -f "$legacy_cron" 2>/dev/null || true
-    if [[ "$use_systemd" == true ]]; then
-        rm -f "$cron_path" 2>/dev/null || true
-    else
-        mkdir -p "$(dirname "$cron_path")"
-        cat > "$cron_path" <<'EOF'
-#!/usr/bin/env bash
-if [[ -d /run/systemd/system ]] && command -v systemctl &>/dev/null && systemctl is-active --quiet ucm.timer; then
-    exit 0
-fi
-exec /usr/local/sbin/ucm.sh --yes --log /var/log/ucm_maintenance.log
-EOF
-        chmod 755 "$cron_path"
-    fi
-
-    if [[ -z "$root_prefix" && "$EUID" -eq 0 ]]; then
-        chown root:root "$lib_dir/$UCM_MARKER_FILE"
-        chown root:root "$bin_path" "$root_prefix/$UCM_POLICY_REL"
-        [[ -f "$logrotate_path" ]] && chown root:root "$logrotate_path"
-        [[ -f "$systemd_dir/ucm.service" ]] && chown root:root "$systemd_dir/ucm.service" "$systemd_dir/ucm.timer"
-        [[ -f "$cron_path" ]] && chown root:root "$cron_path"
-    fi
-
-    echo "Installation complete!"
+    /usr/bin/python3 -I -B "$UCM_LIB_BASE/deploy.py" install "$prefix" "$UCM_VERSION" "$gui"
 }
 
-# ---------------------------------------------------------------------------
-# uninstall_ucm: safely remove installed UCM files under root_prefix.
-# Validates symlinks and the installation marker BEFORE deleting anything.
-# ---------------------------------------------------------------------------
 uninstall_ucm() {
-    local root_prefix
-    root_prefix="$(_ucm_resolve_prefix "${1:-/}")"
-
-    _validate_install_tree "$root_prefix" || return 1
-
-    local lib_dir="${root_prefix}/${UCM_LIB_REL}"
-    local bin_path="${root_prefix}/${UCM_BIN_REL}"
-    local cron_path="${root_prefix}/${UCM_CRON_REL}"
-    local legacy_cron="${root_prefix}/${UCM_LEGACY_CRON_REL}"
-    local logrotate_path="${root_prefix}/${UCM_LOGROTATE_REL}"
-    local systemd_dir="${root_prefix}/${UCM_SYSTEMD_REL}"
-    local default_log="${root_prefix}/${UCM_DEFAULT_LOG_REL}"
-
-    # Verify installation marker (must be a regular non-symlink file) BEFORE removing any file
-    if [[ -d "$lib_dir" && ( ! -f "$lib_dir/$UCM_MARKER_FILE" || -L "$lib_dir/$UCM_MARKER_FILE" ) ]]; then
-        echo "Error: refusing to uninstall; '$lib_dir' exists without valid UCM installation marker ($UCM_MARKER_FILE)." >&2
-        return 1
+    local prefix="${1:-/}"
+    if [[ "$prefix" == / ]]; then
+        require_root
+        acquire_ucm_lock || return 1
     fi
-
-    echo "Uninstalling UCM..."
-
-    if [[ -z "$root_prefix" && -d /run/systemd/system ]] && command -v systemctl &>/dev/null; then
-        systemctl disable --now ucm.timer 2>/dev/null || true
-    fi
-    rm -f "$systemd_dir/ucm.timer" "$systemd_dir/ucm.service"
-    if [[ -z "$root_prefix" && -d /run/systemd/system ]] && command -v systemctl &>/dev/null; then
-        systemctl daemon-reload 2>/dev/null || true
-    fi
-
-    rm -f "$cron_path" "$legacy_cron" "$bin_path" "$logrotate_path" "$root_prefix/$UCM_POLICY_REL" "$root_prefix/$UCM_GUI_BIN_REL" "$root_prefix/$UCM_GUI_DESKTOP_REL"
-    if [[ -f "$default_log" && ! -L "$default_log" ]]; then
-        rm -f "$default_log" 2>/dev/null || true
-    fi
-
-    if [[ -d "$lib_dir" && ! -L "$lib_dir" && -f "$lib_dir/$UCM_MARKER_FILE" ]]; then
-        rm -rf -- "$lib_dir"
-    fi
-
-    echo "Uninstallation complete. Logs, systemd units, and cron script removed."
+    /usr/bin/python3 -I -B "$UCM_LIB_BASE/deploy.py" uninstall "$prefix" "$UCM_VERSION"
 }
 
-# ---------------------------------------------------------------------------
 # confirm_action: prompt the user for confirmation unless dry-run or -y.
 # ---------------------------------------------------------------------------
 confirm_action() {
@@ -838,4 +654,4 @@ confirm_action() {
 }
 
 # Export functions for subscripts that source this file
-export -f require_root validate_nonneg_int path_has_symlink_component is_safe_dir_under process_is_running estimate_dirs_human acquire_ucm_lock set_locale_messages validate_output_path tee_to_log finalize_logging cleanup_runtime run_cmd run_cmd_quiet batch_empty_dirs get_avail_kb format_signed_delta_kb format_reclaimed_space _ucm_resolve_prefix _validate_install_tree install_ucm uninstall_ucm confirm_action
+export -f require_root validate_nonneg_int path_has_symlink_component is_safe_dir_under process_is_running estimate_dirs_human acquire_ucm_lock set_locale_messages validate_output_path tee_to_log finalize_logging cleanup_runtime run_cmd run_cmd_quiet batch_empty_dirs get_avail_kb format_signed_delta_kb format_reclaimed_space install_ucm uninstall_ucm confirm_action

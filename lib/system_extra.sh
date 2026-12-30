@@ -23,11 +23,19 @@ clean_user_trash() {
         return 0
     fi
 
+    mount_safe "$user_home" "$trash_dir" || return 0
+    local section
+    for section in "$trash_dir"/{files,info,expunged}; do
+        if [[ -e "$section" || -L "$section" ]]; then
+            is_safe_dir_under "$user_home" "$section" || { echo "Skipping unsafe Trash layout." >&2; return 0; }
+        fi
+    done
     echo "$trash_msg"
 
     # Only explicit "0" empties the entire trash
     if [[ "$max_age_days" == "0" ]]; then
-        local rc=0
+        local rc=0 UCM_BATCH_MODE=empty
+        export UCM_BATCH_MODE
         if [[ -d "$trash_dir/files" || -d "$trash_dir/info" || -d "$trash_dir/expunged" ]]; then
             batch_empty_dirs "$trash_dir/files" "$trash_dir/info" "$trash_dir/expunged" || rc=$?
         else
@@ -67,15 +75,15 @@ clean_user_trash() {
 
             if [[ -n "$item_name" && "$item_name" != "." && "$item_name" != ".." ]]; then
                 if [[ -L "$item_path" || -f "$item_path" ]]; then
-                    run_cmd rm -f -- "$item_path" || { ((failures++)); continue; }
+                    confined_cleanup unlink "$user_home" "$item_path" || { ((failures++)); continue; }
                 elif [[ -d "$item_path" ]]; then
                     if is_safe_dir_under "$files_dir" "$item_path"; then
-                        run_cmd find "$item_path" -xdev -delete || { ((failures++)); continue; }
+                        confined_cleanup tree "$user_home" "$item_path" || { ((failures++)); continue; }
                     else
                         continue
                     fi
                 fi
-                run_cmd rm -f -- "$info_file" || ((failures++))
+                confined_cleanup unlink "$user_home" "$info_file" || ((failures++))
             fi
         fi
     done < <(find "$info_dir" -xdev -mindepth 1 -maxdepth 1 -type f -name '*.trashinfo' -print0 2>/dev/null)

@@ -74,7 +74,7 @@ def load_catalog():
 def call(module, *args, timeout=30):
     try:
         proc = subprocess.run(
-            ["bash", str(ROOT / "lib" / module), *args],
+            ["/bin/bash", str(ROOT / "lib" / module), *args],
             capture_output=True, text=True, errors="replace", timeout=timeout, check=False,
         )
         return proc.returncode, proc.stdout

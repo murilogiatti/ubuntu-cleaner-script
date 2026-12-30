@@ -76,9 +76,23 @@ def no_duplicates(pairs):
     return obj
 
 
-def read_json(stream):
-    raw = stream.read(MAX_INPUT + 1)
-    require(len(raw) <= MAX_INPUT, "input too large")
+MAX_RECORD = 16 * 1024 * 1024
+
+
+def read_record(stream):
+    record = read_json(stream, MAX_RECORD)
+    version = record.get("format", 1)
+    require(version in (1, 2), "unknown history format")
+    if version == 2:
+        require("plan" not in record, "duplicate stored plan")
+        record["plan"] = record["seal"]["plan"]
+    require(record["plan"] == record["seal"]["plan"], "history plan mismatch")
+    return record
+
+
+def read_json(stream, limit=MAX_INPUT):
+    raw = stream.read(limit + 1)
+    require(len(raw) <= limit, "input too large")
     return json.loads(raw, object_pairs_hook=no_duplicates,
                       parse_constant=lambda _: (_ for _ in ()).throw(Refused("invalid number")))
 
@@ -222,11 +236,19 @@ def removed_by_simulation(output, target):
 class Host:
     """Real adapter. Tests substitute this object, never PATH or a privileged test switch."""
     def op(self, action, *args, timeout=60):
+        changing = action in {"unit-change", "package-restore", "package-remove", "package-mark", "daemon-reload"}
+        if changing:
+            self.checkpoint("before:" + action)
         p = subprocess.run(["/bin/bash", str(ROOT / "lib/prune_ops.sh"), action, *args],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                            env=ENV, cwd="/", timeout=timeout)
         require(p.returncode == 0, f"{action} failed ({p.returncode})")
+        if changing:
+            self.checkpoint("after:" + action)
         return p.stdout
+
+    def checkpoint(self, phase):
+        pass  # bound to the active durable step by run_step
 
     def inventory(self, uid):
         inv = planner.Inventory()
@@ -501,14 +523,35 @@ class Host:
         if operation["kind"] == "package":
             inv = self.inventory(0)
             require(inv.packages is not None, "package state unavailable")
-            return {"installed": inv.packages.get(before["name"])}
+            installed = inv.packages.get(before["name"])
+            result = {"installed": list(installed) if installed else None}
+            if before["units"]:
+                result["units"] = self.unit_states(set(before["units"]))
+            if installed:
+                marks = set(self.op("package-manual").splitlines())
+                result["manual"] = bool({before["name"], before["name"].split(":")[0]} & marks)
+            return result
         if operation["kind"] == "unit":
             return self.unit_states(set(before))
         if operation["kind"] == "autostart":
             p = Path(before["path"])
+            require(not p.is_symlink(), "autostart replaced by symlink")
+            require(p.exists(), "autostart removed")
             protected(p)
             return {"sha256": file_hash(p)}
         return None
+
+    def original_matches(self, op, current):
+        before = op["before"]
+        if op["kind"] == "unit":
+            return bool(before) and before == current
+        if op["kind"] == "autostart":
+            return current["sha256"] == before["sha256"] and self.autostart_state(Path(before["path"])) == before
+        if op["kind"] == "package":
+            return bool(current["installed"] and current["installed"][0] == before["version"]
+                        and current["manual"] == before["manual"]
+                        and current.get("units", {}) == before["units"])
+        return False
 
     def apply_step(self, operation, folder):
         before = operation["before"]
@@ -556,7 +599,9 @@ class Host:
                 require(inventory.packages[before["name"]][0] == before["version"], "package changed since run")
             else:
                 self.op("package-restore", str(archive), timeout=600)
-            self.op("package-mark", "manual" if before["manual"] else "auto", before["name"])
+            marks = set(self.op("package-manual" if before["manual"] else "package-auto").splitlines())
+            if not {before["name"], before["name"].split(":")[0]} & marks:
+                self.op("package-mark", "manual" if before["manual"] else "auto", before["name"])
             self.op("daemon-reload")
             require(self.inventory(0).packages.get(before["name"], (None,))[0] == before["version"],
                     "original package version not restored")
@@ -727,7 +772,13 @@ def exclusive(lock=LOCK):
 def save_record(folder, record):
     tmp = folder / ("record." + uuid.uuid4().hex + ".next")
     with tmp.open("x", encoding="utf-8") as out:
-        json.dump(record, out, ensure_ascii=True, sort_keys=True)
+        stored = dict(record)
+        if "seal" in stored:
+            stored["format"] = 2
+            stored.pop("plan")
+        data = canonical(stored)
+        require(len(data) <= MAX_RECORD, "history limit exceeded")
+        out.write(data.decode("ascii"))
         out.flush()
         os.fsync(out.fileno())
     os.replace(tmp, folder / "record.json")
@@ -749,19 +800,50 @@ def verify_plan(plan, uid, host):
     return m
 
 
+def run_step(record, step, op, host, folder, reverse=False):
+    # A crash between a command and its checkpoint leaves the last proven
+    # fingerprint in place. Never adopt an unverified state after an exception.
+    def checkpoint(phase):
+        fingerprint = digest(host.post_state(op))
+        if reverse and (phase == "reverting" or phase.startswith("before:")) and "fingerprint" in step:
+            require(fingerprint == step["fingerprint"], "state changed during rollback")
+        step["fingerprint"] = fingerprint
+        step["phase"] = phase
+        save_record(folder, record)
+
+    checkpoint("reverting" if reverse else "applying")
+    host.checkpoint = checkpoint
+    try:
+        if reverse:
+            return host.revert_step(op, folder)
+        host.apply_step(op, folder)
+        checkpoint("applied")
+    finally:
+        del host.checkpoint
+
+
 def execute_plan(plan, uid, host, folder, sealed=None):
     m = verify_plan(plan, uid, host)
     record = {"run_id": folder.name, "uid": uid, "plan": plan, "snapshot": None, "status": "preparing",
               "steps": [], "created_at": int(time.time())}
     if sealed is not None:
         record["seal"] = sealed
+        require(len(canonical(sealed)) + 65536 * (1 + len(m["operations"])) <= MAX_RECORD,
+                "insufficient history budget")
     save_record(folder, record)
     try:
         for op in m["operations"]:
             if op["kind"] == "package" and op["revert_mode"] == "reinstall_pkg":
+                record.setdefault("archives", {})[op["id"]] = "staging"
+                save_record(folder, record)
                 host.stage_archive(op, folder)
+                record["archives"][op["id"]] = "staged"
+                save_record(folder, record)
         if m["snapshot_required"]:
+            record["snapshot_tag"] = "ucm-" + folder.name[:24]
+            save_record(folder, record)
             record["snapshot"] = host.create_snapshot(folder.name)
+            save_record(folder, record)
             require(record["snapshot"] and record["snapshot"].get("id"), "no valid snapshot")
             for op in m["operations"]:
                 host.verify_snapshot_item(record["snapshot"], op)
@@ -776,13 +858,12 @@ def execute_plan(plan, uid, host, folder, sealed=None):
             step = {"id": op["id"], "state": "attempted", "revert_mode": op["revert_mode"]}
             record["steps"].append(step)
             save_record(folder, record)
-            host.apply_step(op, folder)
+            run_step(record, step, op, host, folder)
             step["state"] = "complete"
-            step["post_state"] = host.post_state(op)
             save_record(folder, record)
         record["status"] = "complete"
     except Exception as exc:
-        record["status"], record["error"] = "failed", str(exc)
+        record["status"], record["error"] = "failed", str(exc)[:1024]
     save_record(folder, record)
     return record
 
@@ -800,6 +881,17 @@ def reverse_run(record, uid, host, folder):
                 em["snapshot_id"] == record["snapshot"]["id"] and em["plan_hash"] == plan["hash"],
                 "original verified snapshot manifest missing")
         host.verify_snapshot_exists(record["snapshot"])
+    if not record["steps"]:
+        tag = record.get("snapshot_tag")
+        if tag == "ucm-" + folder.name[:24] and not record.get("snapshot") and isinstance(host, Host):
+            listing = host.op("snapshot-list", timeout=120)
+            ids = {sid for line in listing.splitlines() if tag in line.split()
+                   for sid in re.findall(r"\b\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\b", line)}
+            if len(ids) == 1:
+                record["unverified_snapshot_id"] = ids.pop()
+                save_record(folder, record)
+        raise Refused("no attempted steps; inspect staged archives and snapshot " +
+                      str(record.get("unverified_snapshot_id") or tag))
     byid = {x["id"]: x for x in plan["manifest"]["operations"]}
     record["status"] = "rollback_in_progress"
     save_record(folder, record)
@@ -808,22 +900,35 @@ def reverse_run(record, uid, host, folder):
             if step.get("rollback") in ("restored", "irrecoverable"):
                 continue
             require(not host.gpu()["pruning_blocked"], "NVIDIA blocked before reverse step")
-            if step.get("state") == "complete" and step.get("rollback") != "attempted" and "post_state" in step:
-                require(host.post_state(byid[step["id"]]) == step["post_state"], "operation state changed since recorded run")
+            op = byid[step["id"]]
+            if op["revert_mode"] != "none_irrecoverable":
+                current = host.post_state(op)
+                if isinstance(host, Host) and host.original_matches(op, current):
+                    step["rollback"] = "restored"
+                    save_record(folder, record)
+                    continue
+                if "fingerprint" in step:
+                    matches = step["fingerprint"] == digest(current)
+                else:
+                    matches = (step.get("state") == "complete" and "post_state" in step
+                               and step["post_state"] == current)
+                require(matches, "operation state changed or unverified: " + step["id"])
+                step["fingerprint"] = digest(current)
             step["rollback"] = "attempted"
             save_record(folder, record)
-            step["rollback"] = host.revert_step(byid[step["id"]], folder)
+            step["rollback"] = run_step(record, step, op, host, folder, reverse=True)
             save_record(folder, record)
         record["status"] = ("rollback_partial" if any(s.get("rollback") == "irrecoverable" for s in record["steps"])
                             else "rolled_back")
     except Exception as exc:
-        record["status"], record["rollback_error"] = "rollback_failed", str(exc)
+        record["status"], record["rollback_error"] = "rollback_failed", str(exc)[:1024]
     save_record(folder, record)
     return record
 
 
 def sanitized(record):
     return {"run_id": record["run_id"], "status": record["status"], "created_at": record["created_at"],
+            "archives": record.get("archives", {}), "snapshot_tag": record.get("snapshot_tag"),
             "snapshot_id": (record.get("snapshot") or {}).get("id"),
             "steps": [{k: v for k, v in s.items() if k in ("id", "state", "revert_mode", "rollback")} for s in record["steps"]]}
 
@@ -946,7 +1051,7 @@ def privileged(action):
             protected(folder, directory=True)
             protected(folder / "record.json")
             with (folder / "record.json").open("rb") as f:
-                record = read_json(f)
+                record = read_record(f)
             require(record["run_id"] == folder.name, "history identity mismatch")
             require(verify_seal(record.get("seal"), uid, signing_key(), historical=True) == record["plan"],
                     "stored plan authorization mismatch")

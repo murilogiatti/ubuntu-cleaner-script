@@ -394,6 +394,37 @@ class TxTests(unittest.TestCase):
             finally:
                 proc.communicate("done\n",timeout=5)
 
+    def test_interruption_drift(self):
+        for during_apply in (True, False):
+            with tempfile.TemporaryDirectory() as d:
+                h=Host()
+                p=tx.make_plan(request("motd-news"),1000,h)
+                if during_apply:
+                    h.fail="motd-news"
+                r=tx.execute_plan(p,1000,h,Path(d))
+                if not during_apply:
+                    with mock.patch.object(h,"revert_step",side_effect=tx.Refused("stop")):
+                        tx.reverse_run(r,1000,h,Path(d))
+                h.post_state=lambda op:"changed"
+                self.assertEqual(tx.reverse_run(r,1000,h,Path(d))["status"],"rollback_failed")
+                self.assertNotIn(("revert","motd-news"),h.events)
+
+    def test_record_limits(self):
+        import io
+        self.h.cache=lambda:[dict(name="x"*120+str(i)+".deb",size=i) for i in range(8000)]
+        p=self.plan("apt-cache","motd-news",irreversible=True)
+        key=b"a"*32
+        seal=tx.seal_plan(p,self.uid,self.h,key)
+        with tempfile.TemporaryDirectory() as d:
+            r=tx.execute_plan(p,self.uid,self.h,Path(d),seal)
+            with (Path(d)/"record.json").open("rb") as f:
+                self.assertEqual(tx.read_record(f)["plan"],p)
+            raw=tx.canonical(dict(r,plan=p))
+            self.assertGreater(len(raw),tx.MAX_INPUT)
+            self.assertEqual(tx.read_record(io.BytesIO(raw))["plan"],p)
+            with self.assertRaises(tx.Refused):
+                tx.read_json(io.BytesIO(raw))
+
     def test_reverse_changed_state(self):
         p=self.plan("ibus-pinyin")
         with tempfile.TemporaryDirectory() as d:
@@ -434,7 +465,7 @@ class TxTests(unittest.TestCase):
             "artifact":{"sha256":"a"*64},"units":{"demo.service":{}}}}
         with tempfile.TemporaryDirectory() as d,mock.patch.object(tx,"protected"),mock.patch.object(tx,"file_hash",return_value="a"*64):
             self.assertEqual(f.revert_step(op,Path(d)),"restored")
-            self.assertIn(("package-mark","manual","ibus-pinyin"),f.log)
+            self.assertNotIn(("package-mark","manual","ibus-pinyin"),f.log)
             self.assertIn(("restore_units",{"demo.service":{}}),f.log)
             self.assertEqual(f.log[0][0],"package-restore")
         f.inv.packages["ibus-pinyin"]=("different",1000)

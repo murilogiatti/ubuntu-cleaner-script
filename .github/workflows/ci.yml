@@ -65,6 +65,26 @@ jobs:
             sudo systemctl disable --now ucm.timer || true
           fi
           sudo stat -c '%u:%g %a %n' /usr/local/lib/ucm/prune/helper.sh /var/lib/ucm/prune/runs
+      - name: Verify bind boundaries and disabled schedule on upgrade
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo bash ./install.sh
+          test "$(systemctl is-enabled ucm.timer || true)" = disabled
+          test ! -e /etc/cron.weekly/ucm
+          base=$(mktemp -d)
+          mkdir -p "$base/cache/nested mount" "$base/outside" "$base/plain"
+          echo keep > "$base/outside/item"
+          touch "$base/plain/item"
+          checksum=$(sha256sum "$base/outside/item")
+          sudo mount --bind "$base/outside" "$base/cache/nested mount"
+          trap 'sudo umount "$base/cache/nested mount"' EXIT
+          for target in "$base/cache" "$base/cache/nested mount"; do
+            if python3 -I -B lib/confined.py empty "$base" "$target"; then exit 1; fi
+          done
+          test "$checksum" = "$(sha256sum "$base/outside/item")"
+          python3 -I -B lib/confined.py empty "$base" "$base/plain"
+          test ! -e "$base/plain/item"
       - name: Stabilize disposable VM package state (not UCM production behavior)
         shell: bash
         run: |
