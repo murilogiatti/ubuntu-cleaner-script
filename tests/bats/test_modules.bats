@@ -89,3 +89,38 @@ EOF
     [ -f "$TMP_SANDBOX/.mozilla/firefox/test.default/places.sqlite" ]
     [ -f "$TMP_SANDBOX/.mozilla/firefox/test.default/cookies.sqlite" ]
 }
+
+@test "Snap browser caches are confined to known common cache leaves; preview and data preserved" {
+    local chrome="$TMP_SANDBOX/snap/chromium/common/.cache/chromium/Default"
+    local brave="$TMP_SANDBOX/snap/brave/common/.cache/BraveSoftware/Brave-Browser/Profile 2"
+    local firefox="$TMP_SANDBOX/snap/firefox/common/.cache/mozilla/firefox/test.default"
+    local profile="$TMP_SANDBOX/snap/firefox/common/.mozilla/firefox/test.default"
+    mkdir -p "$chrome/Cache" "$brave/Code Cache" "$firefox/cache2" "$profile" "$TMP_SANDBOX/outside"
+    touch "$chrome/Cache/tmp" "$brave/Code Cache/tmp" "$firefox/cache2/tmp" "$profile/cookies.sqlite" "$profile/places.sqlite" "$chrome/History" "$brave/Preferences" "$TMP_SANDBOX/outside/keep"
+    ln -s "$TMP_SANDBOX/outside" "$chrome/GPUCache"
+    run bash -c "PATH='$STUB_BIN:/usr/bin:/bin'; source ../../lib/common.sh; source ../../lib/browser_cache.sh; DRY_RUN=true; clean_browser_cache '$TMP_SANDBOX'"
+    [ "$status" -eq 0 ]
+    [ -f "$chrome/Cache/tmp" ]
+    [ -f "$brave/Code Cache/tmp" ]
+    [ -f "$firefox/cache2/tmp" ]
+    run bash -c "PATH='$STUB_BIN:/usr/bin:/bin'; source ../../lib/common.sh; source ../../lib/browser_cache.sh; DRY_RUN=false; clean_browser_cache '$TMP_SANDBOX'"
+    [ "$status" -eq 0 ]
+    [ ! -e "$chrome/Cache/tmp" ]
+    [ ! -e "$brave/Code Cache/tmp" ]
+    [ ! -e "$firefox/cache2/tmp" ]
+    [ -f "$profile/cookies.sqlite" ] && [ -f "$profile/places.sqlite" ]
+    [ -f "$chrome/History" ] && [ -f "$brave/Preferences" ]
+    [ -L "$chrome/GPUCache" ] && [ -f "$TMP_SANDBOX/outside/keep" ]
+}
+
+@test "Snap browser cleanup skips running and uninspectable processes" {
+    local cache="$TMP_SANDBOX/snap/firefox/common/.cache/mozilla/firefox/test.default/cache2"
+    mkdir -p "$cache"
+    touch "$cache/keep"
+    for rc in 0 2; do
+        printf '#!/usr/bin/env bash\nexit %s\n' "$rc" > "$STUB_BIN/pgrep"
+        run bash -c "PATH='$STUB_BIN:/usr/bin:/bin'; source ../../lib/common.sh; source ../../lib/browser_cache.sh; DRY_RUN=false; clean_browser_cache '$TMP_SANDBOX'"
+        [ "$status" -eq 0 ]
+        [ -f "$cache/keep" ]
+    done
+}

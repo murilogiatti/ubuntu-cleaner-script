@@ -142,10 +142,20 @@ clean_browser_cache() {
     rc=0; _clean_chromium_family "Chromium" "(^|/)chromium" "$user_home/.cache/chromium" "$user_home/.config/chromium" || rc=$?
     if (( rc == 1 )); then ((failures++)); fi
 
-    # Mozilla Firefox / LibreWolf (Strictly ~/.cache/mozilla/firefox, NEVER ~/.mozilla)
+    # Strict Snap browser cache paths: only stable common/.cache and the
+    # same profile/cache allowlist as the native browser. Do not follow
+    # current/revision symlinks, touch snap configuration or delete Snap data.
+    rc=0; _clean_chromium_family "Chromium Snap" "(^|/)chromium|/snap/chromium/" "$user_home/snap/chromium/common/.cache/chromium" "" || rc=$?
+    if (( rc == 1 )); then ((failures++)); fi
+
+    rc=0; _clean_chromium_family "Brave Snap" "(^|/)brave($| )|brave-browser|/snap/brave/" "$user_home/snap/brave/common/.cache/BraveSoftware/Brave-Browser" "" || rc=$?
+    if (( rc == 1 )); then ((failures++)); fi
+
+    # Mozilla Firefox / LibreWolf (strictly known cache roots, NEVER profile data)
     local ff_targets=()
     local ff_base prof
-    for ff_base in "$user_home/.cache/mozilla/firefox" "$user_home/.cache/librewolf"; do
+    for ff_base in "$user_home/.cache/mozilla/firefox" "$user_home/.cache/librewolf" \
+        "$user_home/snap/firefox/common/.cache/mozilla/firefox"; do
         if is_safe_dir_under "$user_home" "$ff_base"; then
             for prof in "$ff_base"/*; do
                 if is_safe_dir_under "$user_home" "$prof"; then
@@ -157,7 +167,7 @@ clean_browser_cache() {
     done
     if [[ ${#ff_targets[@]} -gt 0 ]]; then
         local ff_rc=0
-        process_is_running "(^|/)(firefox|firefox-esr|librewolf)($| )" || ff_rc=$?
+        process_is_running "(^|/)(firefox|firefox-esr|librewolf)($| )|/snap/firefox/" || ff_rc=$?
         if (( ff_rc == 0 )); then
             local est
             est="$(estimate_dirs_human "${ff_targets[@]}")"
