@@ -200,10 +200,12 @@ def deploy(action, prefix, version, gui=''):
             previous = json.loads(raw)['files']
             check(previous and set(previous) <= catalog.keys(), 'Invalid manifest')
     systemd = live and Path('/run/systemd/system').is_dir()
-    with_gui = gui == '--with-gui' or (root/DESKTOP).exists()
+    with_gui = gui == '--with-gui' or DESKTOP in previous or (legacy and (root/DESKTOP).exists())
     changes, manifest = {}, {}
     for rel, (data, mode, hashes, graphical) in catalog.items():
         path = root/rel
+        if graphical and not with_gui and rel not in previous and not legacy:
+            continue
         if rel == TIMER and path.is_symlink() and os.readlink(path) == '/dev/null':
             validate(root, path.parent, True)
             continue
